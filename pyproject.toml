@@ -1,0 +1,29 @@
+[project]
+name = "comfyui-sparkray"
+description = "Every SparkRay image, video and audio model as a ComfyUI node: Seedance, Kling, Wan, MiniMax, Suno, GPT Image, Nano Banana and 180+ more, billed per request in USD."
+version = "0.1.0"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+# Nothing to install: the nodes use only what ComfyUI already ships (aiohttp, torch, Pillow, PyAV).
+dependencies = []
+classifiers = [
+  "Operating System :: OS Independent",
+]
+
+[project.urls]
+Repository = "https://github.com/sparkray-ai/comfyui-sparkray"
+Documentation = "https://sparkray.ai/docs"
+"Bug Tracker" = "https://github.com/sparkray-ai/comfyui-sparkray/issues"
+
+[tool.comfy]
+PublisherId = "sparkray"
+DisplayName = "SparkRay"
+Icon = "https://sparkray.ai/icon.png"
+includes = []
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
