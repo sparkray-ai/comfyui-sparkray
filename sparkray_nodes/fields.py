@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -29,6 +30,38 @@ OMIT_NUMBER = -1
 MAX_SOCKETS = 16
 
 LORA_ITEM_KEYS = frozenset({"path", "scale"})
+# The import endpoint accepts an access token for this host only.
+LORA_TOKEN_HOST = "huggingface.co"
+LORA_TOKEN_ENV = "SPARKRAY_LORA_TOKEN"
+
+
+def lora_link(url: str, *, use_token: bool, token: str) -> tuple[str, str]:
+    """Check a LoRA link; return ``(url, token to send)``. Raises ValueError with what to do.
+
+    The link must be a direct public HTTP(S) URL of the weights file; a repository name such as
+    ``owner/repo`` is not one. An access token is accepted only for huggingface.co links.
+    """
+    link = url.strip()
+    parts = urllib.parse.urlsplit(link)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError(
+            "The LoRA url must be a direct public http(s) link to the .safetensors file. A repository name "
+            "such as owner/repo is not accepted."
+        )
+    if not use_token:
+        return link, ""
+    host = parts.hostname.lower()
+    if host != LORA_TOKEN_HOST:
+        raise ValueError(
+            f"An access token is accepted only for {LORA_TOKEN_HOST} links, and this link is on {host}. "
+            "Turn off use_access_token, or use a public link."
+        )
+    if not token.strip():
+        raise ValueError(
+            f"use_access_token is on, but {LORA_TOKEN_ENV} is not set. Set it to your {LORA_TOKEN_HOST} access "
+            "token and restart ComfyUI. The token is sent only for this one download and is never saved."
+        )
+    return link, token.strip()
 
 
 class Omit:

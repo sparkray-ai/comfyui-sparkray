@@ -17,11 +17,16 @@ from comfy_api.latest import io
 
 from . import config, media, runner
 from .client import (
+    SparkRayApiError,
     SparkRayClient,
+    SparkRayTaskFailed,
     output_assets,
+    output_available,
     output_text,
 )
 from .fields import (
+    LORA_TOKEN_ENV,
+    LORA_TOKEN_HOST,
     OMIT,
     RERUN_SEED,
     RERUN_SEED_TOOLTIP,
@@ -29,6 +34,7 @@ from .fields import (
     OutputPlan,
     build_fields,
     category_for,
+    lora_link,
     model_page,
     needs_rerun_seed,
     node_id_for,
@@ -49,9 +55,6 @@ NO_KEY_MESSAGE = (
 UPLOAD_CACHE_SECONDS = 12 * 3600
 # Fast, inexpensive and able to read images; the first one still in the catalogue is preselected.
 CHAT_DEFAULTS = ("google/gemini-3.7-flash/chat", "google/gemini-3-flash-preview/chat", "deepseek/v4.1-flash/chat")
-# The only host for which the import endpoint accepts an access token.
-LORA_TOKEN_HOST = "huggingface.co"
-LORA_TOKEN_ENV = "SPARKRAY_LORA_TOKEN"
 
 # sha256 of the bytes, per account -> (sparkray:// URI, uploaded at). Uploaded files are kept for a
 # day, so re-running a workflow with a different prompt does not send the same picture again.
@@ -511,7 +514,10 @@ class SparkRayLoRA(io.ComfyNode):
                     "url",
                     default="",
                     placeholder="https://.../weights.safetensors",
-                    tooltip="Direct download URL of a .safetensors LoRA file. It must open without a login.",
+                    tooltip=(
+                        "Direct public http(s) link to a .safetensors LoRA file. A repository name such as "
+                        "owner/repo is not accepted."
+                    ),
                 ),
                 io.Float.Input(
                     "scale",
@@ -523,20 +529,129 @@ class SparkRayLoRA(io.ComfyNode):
                     tooltip="Strength of this LoRA, 0 to 4.",
                 ),
                 LORAS.Input("loras", optional=True, tooltip="LoRAs from another SparkRay LoRA node."),
+                io.Boolean.Input(
+                    "use_access_token",
+                    default=False,
+                    advanced=True,
+                    tooltip=(
+                        f"For a private or gated file on {LORA_TOKEN_HOST} only: SparkRay imports it with the "
+                        f"access token from the {LORA_TOKEN_ENV} environment variable. The token is sent only "
+                        "for that one download, never saved in the workflow. Links on any other host do not "
+                        "accept a token."
+                    ),
+                ),
             ],
             outputs=[LORAS.Output("loras", display_name="loras")],
+            hidden=[io.Hidden.unique_id],
             search_aliases=["lora", "sparkray lora"],
         )
 
     @classmethod
-    def execute(cls, url: str, scale: float, loras: list[dict[str, Any]] | None = None) -> io.NodeOutput:
+    async def execute(
+        cls,
+        url: str,
+        scale: float,
+        loras: list[dict[str, Any]] | None = None,
+        use_access_token: bool = False,
+    ) -> io.NodeOutput:
         stack = list(loras or [])
-        link = url.strip()
-        if link:
-            if not link.startswith(("http://", "https://")):
-                raise ValueError("The LoRA url must be an http(s) link to the weights file.")
-            stack.append({"path": link, "scale": round(float(scale), 4)})
+        if not url.strip():
+            return io.NodeOutput(stack)
+        link, token = lora_link(url, use_token=use_access_token, token=os.environ.get(LORA_TOKEN_ENV, ""))
+        path = link
+        if token:
+            api_key, _ = config.get_api_key()
+            if not api_key:
+                raise ValueError(NO_KEY_MESSAGE)
+            node_id = cls.hidden.unique_id if cls.hidden is not None else None
+            _show(node_id, "Importing the LoRA file...")
+            async with SparkRayClient(api_key, config.get_base_url(), interrupt_check=_interrupt_check) as client:
+                path = await client.import_file(link, token=token)
+            _show(node_id, "LoRA file imported.")
+        stack.append({"path": path, "scale": round(float(scale), 4)})
         return io.NodeOutput(stack)
+
+
+# -- Task result -----------------------------------------------------------
+
+
+class SparkRayTaskResult(io.ComfyNode):
+    """Reads a task that was already started. It never creates or pays for anything."""
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="SparkRay_TaskResult",
+            display_name="SparkRay Task Result",
+            category="SparkRay/Utils",
+            description=(
+                "Gets the result of a SparkRay task by its task ID, for example after a wait timed out or "
+                "was cancelled. It waits for the task to finish and downloads its files. It only reads: it "
+                "never starts a task and never charges anything."
+            ),
+            inputs=[
+                io.String.Input(
+                    "task_id",
+                    default="",
+                    placeholder="sr_...",
+                    tooltip="The task ID shown on the model node, or in the console logs.",
+                ),
+            ],
+            outputs=[
+                io.Image.Output("images", display_name="images"),
+                io.Video.Output("video", display_name="video"),
+                io.Audio.Output("audio", display_name="audio"),
+                io.String.Output("text", display_name="text"),
+                io.String.Output("task_id", display_name="task id"),
+            ],
+            hidden=[io.Hidden.unique_id],
+            search_aliases=["task id", "result", "sparkray result"],
+        )
+
+    @classmethod
+    async def execute(cls, task_id: str) -> io.NodeOutput:
+        from comfy_execution.graph_utils import ExecutionBlocker
+
+        task_id = task_id.strip()
+        if not task_id:
+            raise ValueError("Paste a task ID (it starts with sr_) into the task_id field.")
+        api_key, _ = config.get_api_key()
+        if not api_key:
+            raise ValueError(NO_KEY_MESSAGE)
+        node_id = cls.hidden.unique_id if cls.hidden is not None else None
+        async with SparkRayClient(api_key, config.get_base_url(), interrupt_check=_interrupt_check) as client:
+
+            def on_poll(record: dict[str, Any], elapsed: float) -> None:
+                state = str(record.get("state") or "")
+                _show(node_id, f"{state.capitalize()} {int(elapsed)}s\nTask {task_id}")
+
+            task = await client.wait_for_task(task_id, on_poll=on_poll)
+            if task.get("state") != "succeeded":
+                raise SparkRayTaskFailed(task)
+            if not output_available(task):
+                raise SparkRayApiError(
+                    f"Task {task_id} succeeded, but its output files are no longer available "
+                    f"({task.get('contentState')})",
+                    status=410,
+                )
+            _show(node_id, "Downloading result...")
+            assets = output_assets(task)
+            images = await _download_all(client, task_id, assets, "image/")
+            videos = await _download_all(client, task_id, assets, "video/", limit=1)
+            clips = await _download_all(client, task_id, assets, "audio/")
+
+        def missing(kind: str) -> Any:
+            return ExecutionBlocker(f"Task {task_id} has no {kind} output.")
+
+        charge = runner.charge_line(task)
+        _show(node_id, f"Done. {charge}\nTask {task_id}" if charge else f"Done.\nTask {task_id}")
+        return io.NodeOutput(
+            media.decode_images(images)[0] if images else missing("image"),
+            media.decode_video(videos[0]) if videos else missing("video"),
+            _audio_batch([media.decode_audio(b) for b in clips]) if clips else missing("audio"),
+            _task_text(task),
+            task_id,
+        )
 
 
 # -- Chat ------------------------------------------------------------------
@@ -670,7 +785,7 @@ def _badge_labels(specs: list[FieldSpec], badge: dict[str, Any]) -> dict[str, di
 
 def build_all(items: list[dict[str, Any]]) -> tuple[list[type[io.ComfyNode]], dict[str, Any]]:
     """Node classes for the catalogue, plus the price badge table keyed by node type."""
-    nodes: list[type[io.ComfyNode]] = [SparkRayLoRA]
+    nodes: list[type[io.ComfyNode]] = [SparkRayLoRA, SparkRayTaskResult]
     badges: dict[str, Any] = {}
     seen: set[str] = set()
     chat_models: list[dict[str, Any]] = []
