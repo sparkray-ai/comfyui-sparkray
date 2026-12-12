@@ -17,8 +17,8 @@
 from inside your workflows. Each model is one node whose options come from that model's published
 input schema, so the node offers exactly what the model accepts. Generation runs on SparkRay's
 servers: you need an internet connection and an API key, not a graphics card or model weights.
-Every request is paid in US dollars from a prepaid balance, and each node shows its price before it
-runs.
+Every run is paid in US dollars from a prepaid balance, is quoted before it is submitted, and is
+only submitted when the quote is within the per-run limit you set.
 
 <!-- stats:start -->
 **170 model nodes** (88 video, 66 image, 16 audio) from 99 model families, plus 25 text models in one Chat node.
@@ -28,15 +28,17 @@ runs.
 
 | | |
 | --- | --- |
-| What it adds | One node per hosted model, a Chat node for text models, and a LoRA node |
+| What it adds | One node per hosted model, a Chat node for text models, a LoRA node and a Task Result node |
 | Inputs and outputs | Standard ComfyUI `IMAGE`, `MASK`, `VIDEO`, `AUDIO` and `STRING` |
 | Hardware | None: models run on SparkRay, so it works on laptops, Macs and CPU-only machines |
-| Dependencies | None beyond ComfyUI itself (Python 3.10+, the V3 node API; tested with ComfyUI 0.39) |
-| Pricing | Pay per request from a prepaid USD balance; the rate is shown on every node |
+| Dependencies | None beyond ComfyUI itself (Python 3.10+ and a ComfyUI with the V3 node API) |
+| Pricing | Pay per run from a prepaid USD balance; the rate is shown on every node, the run is quoted first |
 | New models | Picked up automatically: the node list is rebuilt from your account at each start |
 | License | MIT |
 
 ## Install
+
+From the source repository, into ComfyUI's `custom_nodes` folder:
 
 ```bash
 cd ComfyUI/custom_nodes
@@ -45,23 +47,36 @@ git clone https://github.com/sparkray-ai/comfyui-sparkray
 
 Then restart ComfyUI. Prefer not to use git? Download the
 [ZIP](https://github.com/sparkray-ai/comfyui-sparkray/archive/refs/heads/main.zip), unpack it into
-`ComfyUI/custom_nodes`, and restart. There is nothing else to install.
+`ComfyUI/custom_nodes`, and restart. There is nothing else to install. The pack is not in the Comfy
+Registry or ComfyUI Manager yet; install it from the repository as shown.
 
 ## Quick start
 
-1. **Add your key.** Open **Settings > SparkRay**, paste a key from
-   [sparkray.ai/console/keys](https://sparkray.ai/console/keys); a notice shows your balance. Restart
-   ComfyUI once so the node list comes from your account.
+1. **Add your key (free, read-only check).** Open **Settings > SparkRay > API key** and paste a key
+   from [sparkray.ai/console/keys](https://sparkray.ai/console/keys). Saving it reads your balance,
+   which costs nothing, and a notice shows it. Restart ComfyUI once so the node list comes from your
+   account. On a server, set `SPARKRAY_API_KEY` in the environment instead.
+2. **Get a price (free).** Open the **text-to-image** template (ComfyUI template browser, under
+   **comfyui-sparkray**) or add any SparkRay model node, and press Run *before* setting a limit. The
+   node gets a quote, shows it, for example `This run is quoted at $0.05. It was not submitted: set a
+   spending limit first...`, and stops. Nothing is created and nothing is charged.
+3. **Set your per-run limit.** In **Settings > SparkRay > Max cost per run (USD)** enter the most one
+   node run may cost, or set `SPARKRAY_MAX_COST_PER_RUN`. There is no default: until you set one, no
+   paid run is submitted.
+4. **Run it (paid).** Press Run again. The node quotes the run, checks the quote against your limit,
+   submits it, and shows its progress on the node:
 
-   2. **Add a model node.** Double-click the canvas and type a model name (`seedance`, `kling`, `wan`,
-   `suno`, `nano banana`...), or browse **SparkRay > Video / Image / Audio** in the node menu.
+   ```text
+   Quoted $0.05, limit $1.00. Submitting...
+   Reserved $0.05. Task sr_...
+   Generating 6s. Reserved $0.05
+   Done in 9s. Charged $0.05
+   Task sr_...
+   ```
 
-   3. **Connect and run.** Wire a **Load Image** into the node's image input if the model takes one,
-   connect **Save Image**, **Save Video** or **Save Audio** to its output, and press Run. The node
-   shows its progress, then what the run cost.
+   The images go to **Save Image**; the node's `task id` output carries the same task ID.
 
-Prefer to start from a working graph? Open ComfyUI's template browser: under **comfyui-sparkray** you
-will find text to image, image to video, a chat model writing the prompt for an image model, text
+The other templates cover image to video, a chat model writing the prompt for an image model, text
 to speech, and LoRA.
 
 ## Supported models
@@ -128,36 +143,115 @@ Every node with its model ID and starting price: [MODELS.md](MODELS.md).
   is left out of the request so the model decides.
 - **Outputs are ordinary ComfyUI values.** Video nodes return `VIDEO` (and the last frame as `IMAGE`
   when `return_last_frame` is on), audio nodes return `AUDIO`, image nodes return `IMAGE`, and
-  background removal also returns an `alpha` mask. Transcription returns `STRING`.
+  background removal also returns an `alpha` mask. Transcription returns `STRING`. Every model node
+  also returns its `task id`.
+- **SparkRay Task Result** takes a task ID and returns that task's images, video, audio and text. It
+  waits for the task if it is still running. It only reads: it never starts a task and never charges.
 - **SparkRay Chat** sends a prompt, optional system instructions and optional images to any text
   model on SparkRay and returns the answer as a `STRING`, ready to wire into another node's prompt.
-- **SparkRay LoRA** adds a LoRA weights file by URL to models with LoRA support. Chain several to
-  stack them.
+- **SparkRay LoRA** adds a LoRA weights file to models with LoRA support. Chain several to stack
+  them; each LoRA model accepts up to three.
 
-## Costs and safety
+## Spend safety
 
-- **Price on the node.** Each node's badge shows the current rate for the options you picked, for
-  example `$0.0525/s` for video or `$0.01/image`, and updates as you change them.
-- **Quote before every run.** Set **Settings > SparkRay > Max cost per run** and any run quoted
-  above it stops before anything is charged.
-- **No surprise re-runs.** Seeds start on `fixed`, so queueing the same graph twice reuses the
-  first result. Switch **control after generate** to `randomize` for a new result each run.
-  Models that take no seed (Seedream, for example) still get a `seed` widget for this; it is
-  never sent to the model and only decides whether the node runs again.
-- **Your key stays out of shared files.** It is stored in the ComfyUI user folder
-  (`user/sparkray/config.json`, readable by your account only), never in a workflow or the
-  metadata of a saved image. On a server, set `SPARKRAY_API_KEY` instead.
-- **Cancelling stops the wait, not the job.** A cancelled run keeps going on SparkRay, is charged
-  if it succeeds, and its result is in your console for up to 14 days.
+Every paid model node goes through the same steps: **quote** (free) → **check** → **create** (paid).
+
+| Situation | What the node does |
+| --- | --- |
+| No per-run limit is set | Quotes the run, shows the price, stops. Nothing is created or charged. |
+| The quote has no usable price (missing, zero or unreadable) | Stops. Nothing is created or charged. |
+| SparkRay cannot price the run right now, or cannot be reached | Stops and asks you to try again. Nothing is created. |
+| The quoted worst case is above your limit | Stops with the price and your limit. Nothing is created. |
+| The quote is within your limit | Creates the task with `expectedCost` set to the quoted amount, and shows the amount reserved. |
+| The price went up between the quote and the create | SparkRay refuses to create it; the node stops. It is never resent at a higher price. |
+| The run finished | Shows `Charged $x` once the charge is final, `Held $x (not final)` before. |
+
+- The worst case is the quoted amount, or the quote's maximum amount when a model reports one. Amounts
+  are compared as exact decimals.
+- A quote is an estimate for exactly the inputs on the node; it reserves nothing. The amount reserved
+  when the task is created is shown on the node, and the final charge when the task is settled.
+- The limit applies per node run. A workflow with several SparkRay nodes can spend up to the limit
+  once per node.
+- **SparkRay Chat** is billed per token and cannot be quoted in advance, so the per-run limit does not
+  cover it. Its spend is bounded by its `max_tokens` setting, and a chat request is never resent
+  automatically.
+- **No surprise re-runs.** Seeds start on `fixed`, so queueing the same graph twice reuses ComfyUI's
+  cached result and does not run (or bill) again. Switch **control after generate** to `randomize`
+  for a new result on every run. Models that take no seed get a `seed` widget for this; it is never
+  sent to the model and only decides whether the node runs again.
+
+### Queueing again after an error
+
+ComfyUI keeps a node's result while its inputs stay the same, and runs a node that failed again
+when you queue it. The nodes use that:
+
+- Each run sends an `Idempotency-Key`. Network retries of one create reuse it, so SparkRay never
+  creates the same run twice.
+- When it is unknown whether a task was created (a network error or server error on the create),
+  or the wait was cut short (a timeout or Cancel), queueing the same node again with the same inputs
+  sends the same request under the same key. SparkRay answers with the task it already has, and the
+  node picks it up instead of paying for a second one.
+- Changing any input (prompt, option, seed, connected file) is a new request with a new key.
+- This memory lasts while ComfyUI runs. After a restart, use **SparkRay Task Result** with the task ID.
+
+**Cancelling stops the wait, not the task.** A cancelled or timed-out run keeps going on SparkRay and
+is billed normally. The node prints its task ID; get the result with **SparkRay Task Result**, or in
+the console logs while the task's output is retained.
+
+## Errors
+
+Errors say what to do. The common ones:
+
+| Message | What it means | What to do |
+| --- | --- | --- |
+| `No SparkRay key is set` | No key in Settings or the environment | Paste a key in Settings > SparkRay > API key, or set `SPARKRAY_API_KEY` and restart ComfyUI |
+| `SparkRay did not accept the API key` | HTTP 401 | Copy a valid key from the console |
+| `Your SparkRay balance is too low` | 402, insufficient balance | Top up in the console billing page |
+| `A spend cap on this API key or workspace has been reached` | 402, key or workspace cap | Raise the cap on the key, or wait for a daily or monthly cap to reset |
+| `This API key lacks the permission ...` | 403, the key lacks a capability | Edit the key's permissions; topping up does not help |
+| `This API key is not allowed to use this model` | 403, model not allowed on the key | Allow the model on the key, or use another key |
+| `Too many tasks are running on this account` | 429, too many active tasks | Wait for a running task to finish |
+| `SparkRay is limiting the request rate` | 429, rate limit | Wait a moment, then queue again |
+| `This model is temporarily unavailable` | 503 | Try again shortly, or pick another model |
+| `This model does not support that combination of options` | 400, unsupported parameter | Change the option named in the message |
+
+Reads and quotes are retried up to two times on network errors, 429 and 5xx answers, with backoff,
+honouring `Retry-After` up to a minute. A create is retried the same way, always under its
+idempotency key. A file upload whose transfer fails is restarted once. Every error from SparkRay
+ends with `(request ID ...)`; send that ID to support.
+
+The nodes poll a task until it finishes and do not use webhooks.
+
+## LoRA files
+
+**SparkRay LoRA** takes a direct public http(s) link to a `.safetensors` file. A repository name such
+as `owner/repo` is not a link and is refused. The **lora** template comes ready to run with an
+Apache-2.0 pixel-art LoRA for Z-Image Turbo (by tarn59 on Hugging Face); swap in your own link.
+
+For a private or gated file on `huggingface.co`, turn on the node's `use_access_token` switch and set
+`SPARKRAY_LORA_TOKEN` to your access token before starting ComfyUI. SparkRay then imports the file
+with that token, sent only for that one download and never stored or saved in the workflow. A token
+is accepted only for `huggingface.co` links: with any other host, the node refuses the run, and so
+does SparkRay.
+
+## Configuration
+
+| Setting | Environment variable | Notes |
+| --- | --- | --- |
+| API key | `SPARKRAY_API_KEY` | The environment wins over the key saved in Settings |
+| Max cost per run (USD) | `SPARKRAY_MAX_COST_PER_RUN` | Required for paid runs; the environment wins over Settings |
+| Lock settings | `SPARKRAY_LOCK_SETTINGS=1` | Stops the key and the limit from being changed over HTTP |
+| LoRA access token | `SPARKRAY_LORA_TOKEN` | Only for `huggingface.co` links, only with `use_access_token` on |
+| Proxy | `HTTPS_PROXY` | Honoured for every request |
 
 ## FAQ
 
 ### How do I use Seedance in ComfyUI?
 
-Install this pack and add your key, then add the **Seedance 2.5 · Image to Video** node (or any
-other Seedance node), connect **Load Image** to its `image` input and **Save Video** to its
-`video` output, write a prompt and run. Resolution, duration and audio are options on the node.
-The same steps work for Kling, Wan, MiniMax H3, Vidu and LTX video models.
+Install this pack, add your key and set a per-run limit, then add the **Seedance 2.5 · Image to
+Video** node (or any other Seedance node), connect **Load Image** to its `image` input and **Save
+Video** to its `video` output, write a prompt and run. Resolution, duration and audio are options on
+the node. The same steps work for Kling, Wan, MiniMax H3, Vidu and LTX video models.
 
 ### Do I need a GPU or to download model weights?
 
@@ -168,22 +262,15 @@ laptop or a CPU-only machine is enough.
 
 Each model has its own rate, shown on the node and on its page at
 [sparkray.ai/models](https://sparkray.ai/models): image models are priced per image, video models per
-second of output, speech per character, per second or per request. A run is quoted before it starts, and the
-node prints the final charge when it finishes. Failed runs are not charged unless a model's page
-says otherwise.
+second of output, speech per character, per second or per run. Each run is quoted before it is
+submitted, and the node prints the final charge when the task is settled.
 
 ### Is my API key safe when I share a workflow or an image?
 
 Yes. ComfyUI writes node settings into workflow files and into PNG metadata, so the key is never
-a node setting. It lives in a file in your ComfyUI user folder, or in the `SPARKRAY_API_KEY`
-environment variable.
-
-### Can I use my own LoRA?
-
-Yes, with the LoRA model nodes (their names end in `LoRA`). Add a **SparkRay LoRA** node with a
-direct download link to a `.safetensors` file and its strength, and connect it to the model node's
-`loras` input. The link must open without a login. The **lora** template comes ready to run with an
-Apache-2.0 pixel-art LoRA for Z-Image Turbo (by tarn59 on Hugging Face); swap in your own link.
+a node setting. It lives in `user/sparkray/config.json` in your ComfyUI folder (readable by your
+account only), or in the `SPARKRAY_API_KEY` environment variable. Download links for results are
+short-lived and are never saved in workflows, node settings or logs.
 
 ### A model I saw on sparkray.ai is not in my node list
 
@@ -193,23 +280,25 @@ release is used.
 
 ### Does it work with ComfyUI on a remote server or in the cloud?
 
-Yes, as long as that machine can reach `api.sparkray.ai`. Set `SPARKRAY_API_KEY` in its environment,
-or enter the key in Settings from the browser. Proxies set through `HTTPS_PROXY` are honoured.
+Yes, as long as that machine can reach `api.sparkray.ai`. Set `SPARKRAY_API_KEY` and
+`SPARKRAY_MAX_COST_PER_RUN` in its environment, or enter them in Settings from the browser.
 
 ComfyUI has no login of its own: anyone who can reach its port (a LAN, `--listen`, a shared pod)
-can use it, including the SparkRay settings. On a machine other people can reach, set the key with
-`SPARKRAY_API_KEY` and also set `SPARKRAY_LOCK_SETTINGS=1`, which stops the key and the spending limit
-from being changed over HTTP. A key from the environment always takes precedence over one saved in
-Settings.
+can use it, including the SparkRay settings. On a machine other people can reach, set the key and
+the limit through the environment and also set `SPARKRAY_LOCK_SETTINGS=1`.
 
 ## Troubleshooting
 
 | You see | What to do |
 | --- | --- |
-| `No SparkRay key is set` | Add the key in Settings > SparkRay, or set `SPARKRAY_API_KEY`. |
-| `40310` email not verified | Open the verification link from your sign-up email. |
-| `40004` no deployment serves this combination | Change the option named in the message. |
-| An error ending in `request_id ...` | Send that id to support; it identifies the request exactly. |
+| `It was not submitted: set a spending limit first` | Set Settings > SparkRay > Max cost per run, or `SPARKRAY_MAX_COST_PER_RUN`. |
+| `above your limit of $... per run` | Raise the limit, or pick cheaper options on the node. |
+| `SparkRay returned no usable price` or `could not price this run` | Nothing was charged; run the node again in a moment. |
+| `The price of this run went up` | Nothing was charged; run the node again to see the new price. |
+| `It is not known whether SparkRay created the task` | Queue the run again without changing it; an existing task is picked up, not paid for twice. |
+| `has not finished after ... seconds` | The task keeps running; use SparkRay Task Result with the task ID shown. |
+| `output files are no longer available` | The task's output was purged or has expired; run it again to get new files. |
+| A setting change says `SPARKRAY_MAX_COST_PER_RUN is set on the server` | The environment variable wins; change it there. |
 | `a proxy or firewall ... may be intercepting the request` | Check that `HTTPS_PROXY`, if set, points at a working proxy. |
 
 ## Other ways to use SparkRay
@@ -222,11 +311,19 @@ Settings.
 
 ## Development
 
+The tests run offline against a local fake of the API and a small stub of ComfyUI's node API; they
+need only `aiohttp` (which ComfyUI ships).
+
 ```bash
+python -m venv .venv && . .venv/bin/activate
+pip install aiohttp            # add pytest and ruff to use them
 python -m unittest discover -s tests -t .
-python scripts/update_snapshot.py   # needs SPARKRAY_API_KEY; refreshes the bundled model list
-python scripts/render_docs.py       # rewrites the model lists in README.md and MODELS.md
+python -m pytest               # same suite
+python scripts/render_docs.py  # rewrites the model lists in README.md and MODELS.md from the snapshot
 ```
+
+`python scripts/update_snapshot.py` refreshes the bundled model list; it needs `SPARKRAY_API_KEY` and
+network access, and is run by maintainers before a release.
 
 ## License
 

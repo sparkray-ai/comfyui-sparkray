@@ -104,6 +104,8 @@ def models_md(items: list[dict]) -> str:
         "The list is generated from the model catalogue bundled with this release. ComfyUI loads the live "
         "catalogue at startup once an API key is set, so models added since then appear after a restart.",
         "Prices are starting prices; the badge on each node shows the rate for the options you pick.",
+        "Every run is quoted before it is submitted, and that quote, not this table, is what the per-run "
+        "spending limit is checked against.",
         "",
     ]
     for key, title in MODALITIES:
