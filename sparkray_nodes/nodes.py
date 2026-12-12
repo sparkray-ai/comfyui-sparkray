@@ -11,16 +11,13 @@ import os
 import re
 import time
 import uuid
-from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from comfy_api.latest import io
 
-from . import config, media
+from . import config, media, runner
 from .client import (
-    SparkRayApiError,
     SparkRayClient,
-    SparkRayTaskFailed,
     output_assets,
     output_text,
 )
@@ -38,7 +35,7 @@ from .fields import (
     plan_outputs,
     widget_to_value,
 )
-from .pricing import badge_for, describe_price, format_usd
+from .pricing import badge_for, describe_price
 
 log = logging.getLogger("sparkray")
 
@@ -52,7 +49,9 @@ NO_KEY_MESSAGE = (
 UPLOAD_CACHE_SECONDS = 12 * 3600
 # Fast, inexpensive and able to read images; the first one still in the catalogue is preselected.
 CHAT_DEFAULTS = ("google/gemini-3.7-flash/chat", "google/gemini-3-flash-preview/chat", "deepseek/v4.1-flash/chat")
-DEFAULT_TASK_TIMEOUT_SECONDS = 3600
+# The only host for which the import endpoint accepts an access token.
+LORA_TOKEN_HOST = "huggingface.co"
+LORA_TOKEN_ENV = "SPARKRAY_LORA_TOKEN"
 
 # sha256 of the bytes, per account -> (sparkray:// URI, uploaded at). Uploaded files are kept for a
 # day, so re-running a workflow with a different prompt does not send the same picture again.
@@ -74,13 +73,6 @@ def _show(node_id: str | None, text: str) -> None:
         PromptServer.instance.send_progress_text(text, node_id)
     except Exception:  # the status line is a courtesy; never fail a run over it
         pass
-
-
-def _money(value: Any) -> Decimal | None:
-    try:
-        return Decimal(str(value))
-    except (InvalidOperation, ValueError):
-        return None
 
 
 async def _upload(client: SparkRayClient, data: bytes, content_type: str) -> str:
@@ -298,12 +290,22 @@ def _outputs_for(plan: OutputPlan) -> list[io.Output]:
 
 
 async def _download_all(
-    client: SparkRayClient, assets: list[dict[str, Any]], prefix: str, limit: int | None = None
+    client: SparkRayClient, task_id: str, assets: list[dict[str, Any]], prefix: str, limit: int | None = None
 ) -> list[bytes]:
-    wanted = [a for a in assets if str(a.get("mime") or "").startswith(prefix) and a.get("url")]
+    """Download the output files of one kind. Signed URLs are used once and never logged or kept."""
+    wanted = [
+        a
+        for a in assets
+        if str(a.get("mime") or "").startswith(prefix) and not a.get("unavailable") and (a.get("url") or a.get("key"))
+    ]
     if limit is not None:
         wanted = wanted[:limit]
-    return list(await asyncio.gather(*(client.download(str(a["url"])) for a in wanted)))
+
+    async def fetch(asset: dict[str, Any]) -> bytes:
+        url = str(asset.get("url") or "") or await client.download_url(task_id, str(asset["key"]))
+        return await client.download(url)
+
+    return list(await asyncio.gather(*(fetch(a) for a in wanted)))
 
 
 async def _collect_outputs(client: SparkRayClient, plan: OutputPlan, task: dict[str, Any]) -> list[Any]:
@@ -312,16 +314,16 @@ async def _collect_outputs(client: SparkRayClient, plan: OutputPlan, task: dict[
     task_id = str(task.get("taskId") or "")
     assets = output_assets(task)
     if plan.primary == "image":
-        blobs = await _download_all(client, assets, "image/")
+        blobs = await _download_all(client, task_id, assets, "image/")
         images, alpha = media.decode_images(blobs)
         return [images, alpha, task_id] if plan.alpha else [images, task_id]
     if plan.primary == "video":
-        videos = await _download_all(client, assets, "video/", limit=1)
+        videos = await _download_all(client, task_id, assets, "video/", limit=1)
         if not videos:
             raise ValueError(f"task {task_id} finished without a video")
         result: list[Any] = [media.decode_video(videos[0])]
         if plan.last_frame:
-            frames = await _download_all(client, assets, "image/", limit=1)
+            frames = await _download_all(client, task_id, assets, "image/", limit=1)
             result.append(
                 media.decode_images(frames)[0]
                 if frames
@@ -329,13 +331,13 @@ async def _collect_outputs(client: SparkRayClient, plan: OutputPlan, task: dict[
             )
         return [*result, task_id]
     if plan.primary == "audio":
-        clips = [media.decode_audio(blob) for blob in await _download_all(client, assets, "audio/")]
+        clips = [media.decode_audio(blob) for blob in await _download_all(client, task_id, assets, "audio/")]
         if not clips:
             raise ValueError(f"task {task_id} finished without audio")
         return [_audio_batch(clips), task_id]
     if plan.primary == "text":
         return [_task_text(task), task_id]
-    blobs = await _download_all(client, assets, "image/")
+    blobs = await _download_all(client, task_id, assets, "image/")
     previews = media.decode_images(blobs)[0] if blobs else media.empty_image()
     return [previews, _task_text(task), task_id]
 
@@ -374,17 +376,8 @@ def _audio_batch(clips: list[dict[str, Any]]) -> dict[str, Any]:
     return {"waveform": torch.stack(padded), "sample_rate": rate}
 
 
-async def _quote_within_limit(client: SparkRayClient, model_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """Quote the run and stop, before anything is charged, if it could exceed the user's limit."""
-    quote = await client.quote(model_id, payload)
-    ceiling = config.get_max_cost_per_run()
-    worst = _money(quote.get("maxCharge")) or _money(quote.get("estimatedCost"))
-    if ceiling is not None and worst is not None and worst > ceiling:
-        raise ValueError(
-            f"This run could cost up to {format_usd(worst)}, above your limit of "
-            f"{format_usd(ceiling)} per run (Settings > SparkRay). Nothing was charged."
-        )
-    return quote
+def _is_interrupt(error: BaseException) -> bool:
+    return type(error).__name__ == "InterruptProcessingException"
 
 
 async def run_model(
@@ -393,78 +386,47 @@ async def run_model(
     plan: OutputPlan,
     node_id: str | None,
     values: dict[str, Any],
+    rerun: Any = None,
 ) -> list[Any]:
+    """Quote, check against the per-run limit, create, wait, download. See ``runner`` and ``spend``."""
     api_key, _ = config.get_api_key()
     if not api_key:
         raise ValueError(NO_KEY_MESSAGE)
     model_id = str(model["model"])
+    limit = config.get_max_cost_per_run()
     started = time.monotonic()
+
+    def show(text: str) -> None:
+        _show(node_id, text)
+
     async with SparkRayClient(api_key, config.get_base_url(), interrupt_check=_interrupt_check) as client:
-        _show(node_id, "Preparing inputs...")
+        show("Preparing inputs...")
         payload: dict[str, Any] = {}
         for spec in specs:
             value = await _field_value(client, spec, values.get(spec.name))
             if value is not OMIT:
                 payload[spec.name] = value
 
-        quote = await _quote_within_limit(client, model_id, payload)
-        estimated = str(quote.get("estimatedCost") or "")
-        _show(node_id, f"Submitting. Estimated {format_usd(estimated)}")
-
-        idempotency_key = str(uuid.uuid4())
+        run = runner.fingerprint(api_key, node_id, model_id, payload, rerun)
         try:
-            task = await client.create_task(
-                model_id,
-                payload,
-                idempotency_key=idempotency_key,
-                quote_id=quote.get("quoteId"),
-                expected_cost=estimated or None,
-            )
-        except SparkRayApiError as error:
-            if error.code != 40901:
-                raise
-            # The price moved between quote and submit: quote again and resend under the same
-            # key, so a task the server did accept is recovered rather than created twice.
-            quote = await _quote_within_limit(client, model_id, payload)
-            estimated = str(quote.get("estimatedCost") or "")
-            task = await client.create_task(
-                model_id,
-                payload,
-                idempotency_key=idempotency_key,
-                quote_id=quote.get("quoteId"),
-                expected_cost=estimated or None,
-            )
-        task_id = str(task.get("taskId") or "")
-
-        def on_poll(record: dict[str, Any], elapsed: float) -> None:
-            state = str(record.get("state") or "")
-            label = {"queued": "Queued", "running": "Generating"}.get(state, state.capitalize())
-            _show(node_id, f"{label} {int(elapsed)}s. Estimated {format_usd(estimated)}\nTask {task_id}")
-
-        timeout = float(model.get("taskTimeoutSeconds") or DEFAULT_TASK_TIMEOUT_SECONDS) + 300
-        try:
-            final = await client.wait_for_task(task_id, timeout_seconds=timeout, on_poll=on_poll)
+            final = await runner.run_paid_task(client, model_id, payload, limit=limit, run=run, show=show)
         except BaseException as error:
-            if type(error).__name__ == "InterruptProcessingException":
-                log.warning(
-                    "SparkRay: stopped waiting for task %s. It keeps running on SparkRay and is "
-                    "charged if it succeeds; its result stays available in the console logs.",
-                    task_id,
-                )
-                _show(node_id, f"Stopped waiting. Task {task_id} keeps running on SparkRay.")
+            if _is_interrupt(error):
+                attempt = runner.pending_attempt(run)
+                if attempt is not None and attempt.task_id:
+                    log.warning(
+                        "SparkRay: stopped waiting for task %s. It keeps running on SparkRay and is billed "
+                        "normally; get its result with the SparkRay Task Result node.",
+                        attempt.task_id,
+                    )
+                    show(f"Stopped waiting. Task {attempt.task_id} keeps running on SparkRay.")
             raise
-        if final.get("state") != "succeeded":
-            _show(node_id, f"Failed: {final.get('errorCode') or final.get('state')}\nTask {task_id}")
-            raise SparkRayTaskFailed(final)
 
-        _show(node_id, "Downloading result...")
+        task_id = str(final.get("taskId") or "")
+        show("Downloading result...")
         outputs = await _collect_outputs(client, plan, final)
-        cost = final.get("cost")
-        verb = "Charged" if final.get("settled") else "Held"
-        _show(
-            node_id,
-            f"Done in {int(time.monotonic() - started)}s. {verb} {format_usd(cost)}\nTask {task_id}",
-        )
+        summary = " ".join(p for p in (f"Done in {int(time.monotonic() - started)}s.", runner.charge_line(final)) if p)
+        show(f"{summary}\nTask {task_id}")
         return outputs
 
 
@@ -519,9 +481,8 @@ def make_model_node(model: dict[str, Any]) -> type[io.ComfyNode]:
 
     async def execute(cls: type[io.ComfyNode], **kwargs: Any) -> io.NodeOutput:
         unique_id = cls.hidden.unique_id if cls.hidden is not None else None
-        if needs_rerun_seed(specs):
-            kwargs.pop(RERUN_SEED, None)
-        outputs = await run_model(model, specs, plan, unique_id, kwargs)
+        rerun = kwargs.pop(RERUN_SEED, None) if needs_rerun_seed(specs) else None
+        outputs = await run_model(model, specs, plan, unique_id, kwargs, rerun)
         return io.NodeOutput(*outputs)
 
     return type(

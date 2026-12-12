@@ -1,19 +1,25 @@
 """A small asynchronous SparkRay client built on aiohttp, which ComfyUI already ships.
 
-It covers only what the nodes need: the model catalogue, quotes, task creation and polling,
-uploads, downloads and chat completions. The contract it follows is the same one the official
-Python SDK (``pip install sparkray``) implements; the SDK is not a dependency because it needs
-Python 3.11 while ComfyUI still supports 3.10, and because a custom node that installs nothing
-is one that cannot break somebody's environment.
+It covers only what the nodes need: the model catalogue, quotes, task creation and polling on the
+unified ``/v1/tasks`` endpoints, uploads, downloads and chat completions. The Python SDK is not a
+dependency: a custom node that installs nothing is one that cannot break somebody's environment.
+
+The API speaks two dialects and both are parsed into one error type:
+
+* ``/v1/*`` answers bare JSON, and errors as ``{"error": {"message", "type", "code"}}``;
+* ``/api/v1/*`` wraps everything in ``{"code", "msg", "data", "request_id"}``.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import mimetypes
 import random
+import re
 import urllib.parse
 from collections.abc import Awaitable, Callable, Mapping
+from datetime import datetime, timezone
 from typing import Any
 
 import aiohttp
@@ -24,84 +30,214 @@ USER_AGENT = f"SparkRay-ComfyUI/{VERSION}"
 REQUEST_TIMEOUT_SECONDS = 30.0
 UPLOAD_TIMEOUT_SECONDS = 600.0
 DOWNLOAD_TIMEOUT_SECONDS = 900.0
+CHAT_TIMEOUT_SECONDS = 600.0
 MAX_JSON_BYTES = 32 * 1024 * 1024
 MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024
 
-RETRYABLE_HTTP = frozenset({408, 429, 500, 502, 503, 504})
-RETRYABLE_CODES = frozenset({429, 500, 50301})
-# 50302 rides on a 503 but resending under the same Idempotency-Key only replays the recorded
-# failure, so it is checked before the status code.
-NON_RETRYABLE_CODES = frozenset({50302})
-MAX_RETRIES = 3
+# Retry policy: bounded, exponential backoff with jitter, Retry-After honoured when present.
+RETRYABLE_HTTP = frozenset({429, 500, 502, 503, 504})
+MAX_RETRIES = 2
+BACKOFF_BASE_SECONDS = 0.5
+BACKOFF_CAP_SECONDS = 8.0
+# A Retry-After longer than this is surfaced as an error instead of slept through.
+MAX_RETRY_AFTER_SECONDS = 60.0
+
+# Polling: start at 2 s, back off to 5 s. Without a caller timeout, wait until the task's own
+# deadline plus a grace period.
+POLL_START_SECONDS = 2.0
+POLL_MAX_SECONDS = 5.0
+WAIT_GRACE_SECONDS = 60.0
+DEFAULT_DEADLINE_SECONDS = 20 * 60
 
 TERMINAL_STATES = frozenset({"succeeded", "failed", "canceled", "expired"})
 ACTIVE_STATES = frozenset({"queued", "running"})
+# With a non-terminal state: the submission is being verified. The task exists; keep polling.
+REVIEW_PENDING = "review_pending"
 
-# What to do about a business code. Branch on the code, never on the message: messages follow
-# the account's API error language, codes never change.
+CONSOLE_KEYS = "https://sparkray.ai/console/keys"
+CONSOLE_BILLING = "https://sparkray.ai/console/billing"
+CONSOLE_LOGS = "https://sparkray.ai/console/logs"
+KEY_HOW_TO = (
+    "Paste a key in Settings > SparkRay > API key, or set the SPARKRAY_API_KEY environment variable "
+    "and restart ComfyUI."
+)
+
+# What to do about a business code. Codes from the job surface come as numbers; the same cases on
+# the /v1 surface are recognised from their HTTP status and stable English message (see _detail_code).
 RECOVERY_BY_CODE: Mapping[int, str] = {
-    40003: "The uploaded file did not match its upload ticket. Run the node again to re-upload it.",
     40004: (
-        "No deployment serves this parameter combination. Change the parameter named in the "
+        "This model does not support that combination of options. Change the option named in the "
         "message, or pick another model."
     ),
-    40310: (
-        "Your SparkRay account has not verified its email address yet. Open the verification "
-        "link sent at sign-up, then run the node again."
+    40201: f"Your SparkRay balance is too low for this run. Top up at {CONSOLE_BILLING}, then run the node again.",
+    40202: (
+        "A spend cap on this API key or workspace has been reached. Raise the cap at "
+        f"{CONSOLE_KEYS}, or wait for a daily or monthly cap to reset."
     ),
-    40901: "The price changed before the task was created. Run the node again to accept the new price.",
-    50301: "This model has no usable deployment right now. Try again later or pick another model.",
-    50302: "The generation failed upstream and was refunded. Run the node again.",
+    40301: (
+        f"This API key is not allowed to use this model. Allow the model on the key at {CONSOLE_KEYS}, or use "
+        "another key."
+    ),
+    40302: f"This API key does not accept requests from this machine's IP address. Check the key at {CONSOLE_KEYS}.",
+    40901: "The price went up after the quote. Nothing was created; run the node again to see the new price.",
+    42901: "Too many tasks are running on this account. Wait for one to finish, then run the node again.",
 }
 
 InterruptCheck = Callable[[], None]
 
 
+def _detail_code(status: int, code: Any, message: str) -> int | None:
+    """The job-surface business code, also for /v1 errors that only carry a status and message."""
+    if isinstance(code, int) and not isinstance(code, bool) and code > 999:
+        return code
+    text = message.lower()
+    if status == 402:
+        if "insufficient balance" in text:
+            return 40201
+        if "spend cap" in text or code == "spend_cap_exceeded":
+            return 40202
+    if status == 403 and "model not allowed" in text:
+        return 40301
+    if status == 409 and "review the updated price" in text:
+        return 40901
+    if status == 429 and "too many active tasks" in text:
+        return 42901
+    return None
+
+
+IDEMPOTENCY_CONFLICT = "use a new idempotency key"
+
+
 class SparkRayApiError(RuntimeError):
-    """An HTTP, envelope or network failure, with the fields support asks for."""
+    """An HTTP, envelope or network failure, with the fields support asks for.
+
+    ``status`` is the HTTP status (0 when SparkRay could not be reached), ``code`` the business code
+    (a number on ``/api/v1``, a string such as ``invalid_api_key`` on ``/v1``), ``type`` the ``/v1``
+    error type, ``reason`` the machine reason of an ``/api/v1`` error, ``request_id`` the request ID.
+    """
 
     def __init__(
         self,
         message: str,
         *,
         status: int = 0,
-        code: int | None = None,
+        code: int | str | None = None,
+        type: str = "",
+        reason: str = "",
         request_id: str = "",
         retry_after: float | None = None,
+        permission: str = "",
     ) -> None:
         super().__init__(message)
+        self.message = message
         self.status = status
         self.code = code
+        self.type = type
+        self.reason = reason
         self.request_id = request_id
         self.retry_after = retry_after
+        self.permission = permission
+
+    @property
+    def detail_code(self) -> int | None:
+        return _detail_code(self.status, self.code, self.message)
+
+    @property
+    def too_many_active_tasks(self) -> bool:
+        return self.detail_code == 42901
+
+    @property
+    def transient(self) -> bool:
+        """A network failure, rate limit or server error that may clear on its own."""
+        if self.too_many_active_tasks:
+            return False
+        return self.status == 0 or self.status in RETRYABLE_HTTP
 
     @property
     def recovery(self) -> str:
-        return RECOVERY_BY_CODE.get(self.code or 0, "")
+        """One sentence telling the user what to do."""
+        known = RECOVERY_BY_CODE.get(self.detail_code or 0)
+        if known:
+            return known
+        text = self.message.lower()
+        if self.status == 0:
+            return "Check the internet connection, and HTTPS_PROXY if this machine needs a proxy."
+        if self.status == 401:
+            return f"SparkRay did not accept the API key. Copy a valid key from {CONSOLE_KEYS}. {KEY_HOW_TO}"
+        if self.status == 402:
+            return f"Check your balance and the key's spend caps at {CONSOLE_BILLING}."
+        if self.status == 403:
+            needed = f" (it needs the {self.permission} permission)" if self.permission else ""
+            return f"This API key lacks the permission for this request{needed}. Edit the key at {CONSOLE_KEYS}."
+        if self.status == 409 and IDEMPOTENCY_CONFLICT in text:
+            return "Change an input on the node (or its seed) so the run is sent as a new request."
+        if self.status == 410:
+            return "The output files of this task are no longer available."
+        if self.status == 429:
+            return "SparkRay is limiting the request rate for this account. Wait a moment, then run the node again."
+        if self.status == 503 and "model is temporarily unavailable" in text:
+            return "This model is temporarily unavailable. Try again shortly, or pick another model."
+        if self.status >= 500:
+            return "SparkRay had a temporary problem. Try again in a moment."
+        return ""
 
     def __str__(self) -> str:
-        parts = [super().__str__()]
+        parts = [self.message.rstrip(".") + "."]
         if self.recovery:
             parts.append(self.recovery)
         if self.request_id:
-            parts.append(f"(request_id {self.request_id})")
+            parts.append(f"(request ID {self.request_id})")
         return " ".join(parts)
 
 
+class PriceChangedError(SparkRayApiError):
+    """409: the reservation would be higher than ``expectedCost``. Nothing was created."""
+
+
+class SparkRayWaitTimeout(SparkRayApiError):
+    """The wait ran out. The task keeps running on SparkRay and is billed normally."""
+
+    def __init__(self, task_id: str, waited_seconds: float) -> None:
+        super().__init__(
+            f"Task {task_id} has not finished after {int(waited_seconds)} seconds of waiting. It keeps "
+            "running on SparkRay and is billed normally; it was not submitted again",
+        )
+        self.task_id = task_id
+
+    @property
+    def transient(self) -> bool:
+        return False
+
+    @property
+    def recovery(self) -> str:
+        return (
+            f"Get the result with the SparkRay Task Result node and task ID {self.task_id}, or queue the run "
+            "again unchanged to keep waiting for the same task."
+        )
+
+
 class SparkRayTaskFailed(RuntimeError):
-    """The task reached a terminal state other than succeeded."""
+    """The task reached ``failed``, ``expired`` or ``canceled``."""
 
     def __init__(self, task: Mapping[str, Any]) -> None:
         self.task = dict(task)
-        state = task.get("state")
-        code = task.get("errorCode") or state
-        message = task.get("errorMessage") or f"the task ended as {state}"
-        hint = ""
-        if code == "content_rejected":
-            hint = (
-                " The model declined this request. Unless the model page says refusals are billed, nothing was charged."
-            )
-        super().__init__(f"{code}: {message}{hint} (task {task.get('taskId')})")
+        self.task_id = str(task.get("taskId") or task.get("id") or "")
+        self.state = str(task.get("state") or "")
+        self.error_code = str(task.get("errorCode") or "")
+        self.error_message = str(task.get("errorMessage") or "")
+        self.settled = task.get("settled") is True
+        self.cost = task.get("cost")
+        code = self.error_code or self.state
+        message = self.error_message or f"the task ended as {self.state}"
+        if self.error_code == "submission_rejected":
+            billing = " It was rejected before running and its reservation was released."
+        elif self.settled and self.cost not in (None, ""):
+            from .pricing import format_usd
+
+            billing = f" Final charge: {format_usd(self.cost)}."
+        else:
+            billing = ""
+        super().__init__(f"{code}: {message}.{billing} (task {self.task_id})")
 
 
 def _parse_retry_after(value: str | None) -> float | None:
@@ -114,7 +250,7 @@ def _parse_retry_after(value: str | None) -> float | None:
 
 
 def _retry_delay(attempt: int, retry_after: float | None) -> float:
-    exponential = min(0.5 * (2**attempt), 8.0) * (0.8 + random.random() * 0.4)
+    exponential = min(BACKOFF_BASE_SECONDS * (2**attempt), BACKOFF_CAP_SECONDS) * (0.8 + random.random() * 0.4)
     return max(exponential, retry_after or 0.0)
 
 
@@ -124,7 +260,7 @@ async def _read_capped(response: aiohttp.ClientResponse, limit: int) -> bytes:
     async for chunk in response.content.iter_chunked(256 * 1024):
         total += len(chunk)
         if total > limit:
-            raise SparkRayApiError(f"response body exceeded the local limit of {limit} bytes")
+            raise SparkRayApiError(f"the response was larger than the local limit of {limit} bytes")
         chunks.append(chunk)
     return b"".join(chunks)
 
@@ -140,6 +276,71 @@ async def interruptible_sleep(seconds: float, check: InterruptCheck | None) -> N
         remaining -= step
     if check is not None:
         check()
+
+
+_NOT_JSON = object()
+
+
+def _error_from(status: int, parsed: Any, headers: Mapping[str, str], *, permission: str = "") -> SparkRayApiError:
+    """One error type for both dialects."""
+    request_id = headers.get("X-SparkRay-Request-Id") or headers.get("X-Request-Id") or ""
+    message, code, error_type, reason = "", None, "", ""
+    if isinstance(parsed, dict):
+        error = parsed.get("error")
+        if isinstance(error, dict):
+            message = str(error.get("message") or "")
+            code = error.get("code") or None
+            error_type = str(error.get("type") or "")
+        else:
+            envelope_code = parsed.get("code")
+            if isinstance(envelope_code, int) and not isinstance(envelope_code, bool):
+                code = envelope_code
+            message = parsed.get("msg") if isinstance(parsed.get("msg"), str) else ""
+            data = parsed.get("data")
+            if isinstance(data, dict):
+                reason = str(data.get("reason") or "")
+        request_id = request_id or str(parsed.get("request_id") or "")
+    if parsed is _NOT_JSON:
+        message = (
+            f"SparkRay answered HTTP {status} with a body that is not JSON; a proxy or firewall between "
+            "ComfyUI and api.sparkray.ai may be intercepting the request"
+        )
+    elif not message:
+        message = f"SparkRay answered HTTP {status}"
+    retry_after = _parse_retry_after(headers.get("Retry-After"))
+    kind = PriceChangedError if status == 409 and _detail_code(status, code, message) == 40901 else SparkRayApiError
+    return kind(
+        message,
+        status=status,
+        code=code,
+        type=error_type,
+        reason=reason,
+        request_id=request_id,
+        retry_after=retry_after,
+        permission=permission,
+    )
+
+
+def _parse_time(value: Any) -> datetime | None:
+    """RFC 3339, including the nanosecond fractions Python 3.10 cannot read on its own."""
+    if not isinstance(value, str) or not value:
+        return None
+    text = value.strip().replace("Z", "+00:00").replace("z", "+00:00")
+    text = re.sub(r"(\.\d{6})\d+", r"\1", text)
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def default_wait_seconds(task: Mapping[str, Any] | None) -> float:
+    """Until the task's deadline plus a grace period; never less than the grace period."""
+    deadline = _parse_time((task or {}).get("deadlineAt"))
+    if deadline is None:
+        return DEFAULT_DEADLINE_SECONDS + WAIT_GRACE_SECONDS
+    remaining = (deadline - datetime.now(timezone.utc)).total_seconds()
+    return max(remaining, 0.0) + WAIT_GRACE_SECONDS
 
 
 class SparkRayClient:
@@ -176,9 +377,13 @@ class SparkRayClient:
     def _auth_headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.api_key}", "Accept": "application/json"}
 
-    # -- Envelope requests ------------------------------------------------
+    def _check_interrupt(self) -> None:
+        if self.interrupt_check is not None:
+            self.interrupt_check()
 
-    async def request(
+    # -- Requests ---------------------------------------------------------
+
+    async def _call(
         self,
         method: str,
         path: str,
@@ -186,10 +391,17 @@ class SparkRayClient:
         body: Mapping[str, Any] | None = None,
         headers: Mapping[str, str] | None = None,
         timeout: float = REQUEST_TIMEOUT_SECONDS,
-        retryable: bool = True,
+        retry: bool = True,
+        retry_network: bool = True,
         authenticated: bool = True,
+        envelope: bool = True,
+        permission: str = "",
     ) -> Any:
-        """Call an endpoint that answers with the ``{code, msg, data, request_id}`` envelope."""
+        """Send one request under the retry policy; return the envelope ``data`` or the bare body.
+
+        ``retry`` allows resending on 429 / 5xx answers, ``retry_network`` on network errors and
+        timeouts (where it is unknown whether the server acted on the request).
+        """
         session = self._session_or_new()
         request_headers = dict(self._auth_headers() if authenticated else {"Accept": "application/json"})
         request_headers.update(headers or {})
@@ -199,8 +411,8 @@ class SparkRayClient:
             request_headers["Content-Type"] = "application/json"
 
         for attempt in range(MAX_RETRIES + 1):
-            if self.interrupt_check is not None:
-                self.interrupt_check()
+            self._check_interrupt()
+            last = attempt >= MAX_RETRIES
             try:
                 async with session.request(
                     method,
@@ -210,46 +422,45 @@ class SparkRayClient:
                     timeout=aiohttp.ClientTimeout(total=timeout),
                 ) as response:
                     status = response.status
-                    retry_after = _parse_retry_after(response.headers.get("Retry-After"))
+                    response_headers = {k: v for k, v in response.headers.items()}
                     raw = await _read_capped(response, MAX_JSON_BYTES)
             except (aiohttp.ClientError, asyncio.TimeoutError) as error:
-                if retryable and attempt < MAX_RETRIES:
+                if retry and retry_network and not last:
                     await interruptible_sleep(_retry_delay(attempt, None), self.interrupt_check)
                     continue
-                raise SparkRayApiError(f"network request to SparkRay failed: {error!r}") from error
+                raise SparkRayApiError(
+                    f"Could not reach SparkRay ({type(error).__name__})", permission=permission
+                ) from None
 
             try:
-                envelope = json.loads(raw)
-            except (ValueError, UnicodeDecodeError) as error:
-                if retryable and attempt < MAX_RETRIES and status in RETRYABLE_HTTP:
-                    await interruptible_sleep(_retry_delay(attempt, retry_after), self.interrupt_check)
-                    continue
-                raise SparkRayApiError(
-                    f"SparkRay answered HTTP {status} with a body that is not JSON; a proxy or "
-                    "firewall between ComfyUI and api.sparkray.ai may be intercepting the request",
-                    status=status,
-                ) from error
+                parsed: Any = json.loads(raw) if raw else None
+            except (ValueError, UnicodeDecodeError):
+                parsed = _NOT_JSON
 
-            envelope = envelope if isinstance(envelope, dict) else {}
-            code = envelope.get("code")
-            failed = not 200 <= status < 300 or code != 200
-            resend_helps = code not in NON_RETRYABLE_CODES and (status in RETRYABLE_HTTP or code in RETRYABLE_CODES)
-            if failed and retryable and resend_helps and attempt < MAX_RETRIES:
-                await interruptible_sleep(_retry_delay(attempt, retry_after), self.interrupt_check)
+            ok = 200 <= status < 300 and parsed is not _NOT_JSON
+            if ok and envelope:
+                ok = isinstance(parsed, dict) and parsed.get("code") == 200
+            if ok:
+                if not envelope:
+                    if not isinstance(parsed, dict):
+                        raise SparkRayApiError(f"SparkRay answered HTTP {status} without a JSON object", status=status)
+                    return parsed
+                if "data" not in parsed:
+                    raise SparkRayApiError("SparkRay answered without data", status=status)
+                return parsed["data"]
+
+            error = _error_from(status, parsed, response_headers, permission=permission)
+            if retry and not last and error.transient and error.status != 0:
+                if error.retry_after is not None and error.retry_after > MAX_RETRY_AFTER_SECONDS:
+                    raise error
+                await interruptible_sleep(_retry_delay(attempt, error.retry_after), self.interrupt_check)
                 continue
-            if failed:
-                message = envelope.get("msg")
-                raise SparkRayApiError(
-                    message if isinstance(message, str) and message else f"request failed with HTTP {status}",
-                    status=status,
-                    code=code if isinstance(code, int) else None,
-                    request_id=str(envelope.get("request_id") or ""),
-                    retry_after=retry_after,
-                )
-            if "data" not in envelope:
-                raise SparkRayApiError("successful response omitted data", status=status)
-            return envelope["data"]
+            raise error
         raise AssertionError("retry loop exited unexpectedly")
+
+    async def request(self, method: str, path: str, **kwargs: Any) -> Any:
+        """Call an ``/api/v1`` endpoint that answers with the ``{code, msg, data}`` envelope."""
+        return await self._call(method, path, envelope=True, **kwargs)
 
     # -- Catalogue and account --------------------------------------------
 
@@ -265,12 +476,20 @@ class SparkRayClient:
         return [item for item in items or [] if isinstance(item, dict)]
 
     async def balance(self) -> dict[str, Any]:
-        return await self.request("GET", "/api/v1/chat/credit")
+        """``{balance, available, held, currency}`` as decimal USD strings."""
+        return await self.request("GET", "/api/v1/chat/credit", permission="read_balance")
 
     # -- Tasks ------------------------------------------------------------
 
     async def quote(self, model: str, input_data: Mapping[str, Any]) -> dict[str, Any]:
-        return await self.request("POST", "/api/v1/jobs/quote", body={"model": model, "input": dict(input_data)})
+        """Free and read-only: the amount that would be reserved for exactly this input."""
+        data = await self.request(
+            "POST",
+            "/api/v1/jobs/quote",
+            body={"model": model, "input": dict(input_data)},
+            permission="run_models",
+        )
+        return data if isinstance(data, dict) else {}
 
     async def create_task(
         self,
@@ -278,52 +497,63 @@ class SparkRayClient:
         input_data: Mapping[str, Any],
         *,
         idempotency_key: str,
-        quote_id: str | None = None,
         expected_cost: str | None = None,
     ) -> dict[str, Any]:
-        """Submit one task. Every resend of this submission must reuse the same key."""
+        """``POST /v1/tasks``. Every resend of this submission reuses the same key.
+
+        Network errors, 429 and 5xx are resent under the same ``Idempotency-Key``, so the server
+        returns the original task instead of creating (and charging) a second one.
+        """
+        if not idempotency_key:
+            raise ValueError("a task is never created without an idempotency key")
         body: dict[str, Any] = {"model": model, "input": dict(input_data)}
-        if quote_id:
-            body["quoteId"] = quote_id
         if expected_cost:
             body["expectedCost"] = expected_cost
-        return await self.request(
+        task = await self._call(
             "POST",
-            "/api/v1/jobs/createTask",
+            "/v1/tasks",
             body=body,
             headers={"Idempotency-Key": idempotency_key},
+            envelope=False,
+            permission="run_models",
         )
+        if not (task.get("taskId") or task.get("id")):
+            raise SparkRayApiError("SparkRay accepted the task but returned no task ID", status=202)
+        task.setdefault("taskId", task.get("id"))
+        return task
 
     async def get_task(self, task_id: str) -> dict[str, Any]:
-        query = urllib.parse.urlencode({"taskId": task_id})
-        return await self.request("GET", f"/api/v1/jobs/recordInfo?{query}")
+        """``GET /v1/tasks/{id}``. A key only sees the tasks it created; another key's ID is a 404."""
+        quoted = urllib.parse.quote(task_id, safe="")
+        return await self._call("GET", f"/v1/tasks/{quoted}", envelope=False, permission="read_tasks")
 
     async def wait_for_task(
         self,
         task_id: str,
         *,
-        timeout_seconds: float,
+        timeout_seconds: float | None = None,
         on_poll: Callable[[dict[str, Any], float], Awaitable[None] | None] | None = None,
     ) -> dict[str, Any]:
-        """Poll until the task is terminal and every output file has a URL."""
+        """Poll until the task is terminal and no output file is still pending.
+
+        A ``review_pending`` task is being verified: it exists, so polling simply continues. On
+        timeout SparkRayWaitTimeout carries the task ID; the task keeps running and is never resent.
+        """
         loop = asyncio.get_running_loop()
         started = loop.time()
-        interval = 2.0
+        budget = timeout_seconds
+        interval = POLL_START_SECONDS
         while True:
-            elapsed = loop.time() - started
-            if elapsed > timeout_seconds:
-                raise SparkRayApiError(
-                    f"task {task_id} did not finish within {int(timeout_seconds)} seconds; it may "
-                    "still be running on SparkRay. Check it in the console under Logs."
-                )
             try:
-                task = await self.get_task(task_id)
+                task: dict[str, Any] | None = await self.get_task(task_id)
             except SparkRayApiError as error:
-                # One failed poll is not a failed task: keep polling while the budget lasts.
-                if error.status and error.status < 500 and error.status not in (408, 429):
+                if not error.transient:
                     raise
-                task = None
+                task = None  # one failed poll is not a failed task
+            elapsed = loop.time() - started
             if task is not None:
+                if budget is None:
+                    budget = default_wait_seconds(task)
                 if on_poll is not None:
                     result = on_poll(task, elapsed)
                     if asyncio.iscoroutine(result):
@@ -332,28 +562,43 @@ class SparkRayClient:
                 if state in TERMINAL_STATES and not _has_pending_assets(task):
                     return task
                 if state not in TERMINAL_STATES and state not in ACTIVE_STATES:
-                    raise SparkRayApiError(f"unknown task state {state!r} for task {task_id}")
+                    raise SparkRayApiError(f"SparkRay reported an unknown state {state!r} for task {task_id}")
+            limit = budget if budget is not None else DEFAULT_DEADLINE_SECONDS + WAIT_GRACE_SECONDS
+            if elapsed + interval > limit:
+                raise SparkRayWaitTimeout(task_id, elapsed)
             await interruptible_sleep(interval, self.interrupt_check)
-            interval = min(interval * 1.5, 10.0)
+            interval = min(interval * 1.5, POLL_MAX_SECONDS)
 
     # -- Files ------------------------------------------------------------
 
     async def upload(self, data: bytes, content_type: str) -> str:
-        """Ticket, PUT and commit. Returns the ``sparkray://`` URI that goes into task input."""
-        # The ticket is never retried: each one is a signed write authorisation against a tight
-        # per-account fuse, and a second ticket does not make the first one usable.
+        """Ticket, PUT and commit. Returns the ``sparkray://`` URI that goes into task input.
+
+        When the PUT itself fails on the network or with a server error, the whole ticket flow is
+        restarted once; a ticket is never reused.
+        """
+        for attempt in range(2):
+            try:
+                return await self._upload_once(data, content_type)
+            except _UploadPutFailed as error:
+                if attempt == 1:
+                    raise SparkRayApiError(error.message, status=error.status) from None
+        raise AssertionError("upload loop exited unexpectedly")
+
+    async def _upload_once(self, data: bytes, content_type: str) -> str:
         ticket = await self.request(
             "POST",
             "/api/v1/common/upload-url",
             body={"contentType": content_type, "bytes": len(data)},
-            retryable=False,
+            retry=False,
         )
         max_bytes = ticket.get("maxBytes")
         if isinstance(max_bytes, int) and len(data) > max_bytes:
             raise SparkRayApiError(f"the file is {len(data)} bytes but this upload accepts at most {max_bytes}")
         session = self._session_or_new()
         # Every ticket header goes out exactly as received: Content-Type and Content-Length are
-        # both part of the signature. No Authorization header, the URL is its own credential.
+        # both part of the signature. No Authorization header: the signed URL is its own credential,
+        # and it is never logged or shown.
         put_headers = {str(k): str(v) for k, v in (ticket.get("headers") or {}).items()}
         try:
             async with session.request(
@@ -367,7 +612,9 @@ class SparkRayClient:
                 status = response.status
                 await response.read()
         except (aiohttp.ClientError, asyncio.TimeoutError) as error:
-            raise SparkRayApiError(f"uploading the file failed: {error!r}") from error
+            raise _UploadPutFailed(f"uploading the file failed ({type(error).__name__})", 0) from None
+        if status >= 500:
+            raise _UploadPutFailed(f"uploading the file failed with HTTP {status}", status)
         if not 200 <= status < 300:
             raise SparkRayApiError(f"uploading the file failed with HTTP {status}", status=status)
         file_id = urllib.parse.quote(str(ticket["fileId"]), safe="")
@@ -377,96 +624,158 @@ class SparkRayClient:
             raise SparkRayApiError("the upload was committed but no file URI came back")
         return uri
 
-    async def download(self, url: str, *, max_bytes: int = MAX_DOWNLOAD_BYTES) -> bytes:
-        """Fetch an output file. The signed URL is the credential; no API key is attached."""
+    async def import_file(self, url: str, *, token: str = "") -> str:
+        """``POST /api/v1/files/import``: SparkRay downloads a remote weights file once.
+
+        ``url`` is a direct public HTTP(S) URL. ``token`` is accepted only for huggingface.co URLs;
+        it is sent for that one download and never stored. Returns the ``sparkray://`` URI.
+        """
+        body: dict[str, Any] = {"url": url}
+        if token:
+            body["token"] = token
+        data = await self.request(
+            "POST", "/api/v1/files/import", body=body, timeout=UPLOAD_TIMEOUT_SECONDS, permission="run_models"
+        )
+        uri = data.get("uri") if isinstance(data, dict) else None
+        if not isinstance(uri, str) or not uri:
+            raise SparkRayApiError("SparkRay imported the file but returned no file URI")
+        return uri
+
+    async def download_url(self, task_id: str, key: str) -> str:
+        """A short-lived signed URL for one output file. Never persist or log it."""
+        data = await self.request(
+            "POST",
+            "/api/v1/common/download-url",
+            body={"taskId": task_id, "key": key},
+            permission="read_tasks",
+        )
+        url = data.get("url") if isinstance(data, dict) else None
+        if not isinstance(url, str) or not url:
+            raise SparkRayApiError("SparkRay returned no download URL for an output file")
+        return url
+
+    async def download_file(self, url: str, *, max_bytes: int = MAX_DOWNLOAD_BYTES) -> tuple[bytes, str]:
+        """Fetch an output file and its content type. The signed URL is the credential; no key is sent.
+
+        Errors never include the URL: it is a short-lived credential.
+        """
         session = self._session_or_new()
-        last_error: Exception | None = None
+        failure = ""
         for attempt in range(MAX_RETRIES + 1):
-            if self.interrupt_check is not None:
-                self.interrupt_check()
+            self._check_interrupt()
             try:
                 async with session.get(url, timeout=aiohttp.ClientTimeout(total=DOWNLOAD_TIMEOUT_SECONDS)) as response:
-                    if response.status in RETRYABLE_HTTP and attempt < MAX_RETRIES:
-                        last_error = SparkRayApiError(f"HTTP {response.status}", status=response.status)
-                    elif not 200 <= response.status < 300:
+                    if 200 <= response.status < 300:
+                        content_type = response.headers.get("Content-Type", "").split(";")[0].strip()
+                        return await _read_capped(response, max_bytes), content_type
+                    if response.status not in RETRYABLE_HTTP:
                         raise SparkRayApiError(
-                            f"downloading the result failed with HTTP {response.status}",
-                            status=response.status,
+                            f"downloading a result file failed with HTTP {response.status}", status=response.status
                         )
-                    else:
-                        return await _read_capped(response, max_bytes)
+                    failure = f"HTTP {response.status}"
             except (aiohttp.ClientError, asyncio.TimeoutError) as error:
-                last_error = error
+                failure = type(error).__name__
             if attempt < MAX_RETRIES:
                 await interruptible_sleep(_retry_delay(attempt, None), self.interrupt_check)
-        raise SparkRayApiError(f"downloading the result failed: {last_error!r}")
+        raise SparkRayApiError(f"downloading a result file failed ({failure})")
+
+    async def download(self, url: str, *, max_bytes: int = MAX_DOWNLOAD_BYTES) -> bytes:
+        return (await self.download_file(url, max_bytes=max_bytes))[0]
 
     # -- Chat (OpenAI-compatible surface) ---------------------------------
 
     async def chat_completion(self, body: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
-        """POST /v1/chat/completions. Errors there use the OpenAI shape, not the envelope."""
-        session = self._session_or_new()
-        headers = {
-            **self._auth_headers(),
-            "Content-Type": "application/json",
-            "Idempotency-Key": idempotency_key,
-        }
-        payload = json.dumps(dict(body), separators=(",", ":")).encode()
-        for attempt in range(MAX_RETRIES + 1):
-            if self.interrupt_check is not None:
-                self.interrupt_check()
-            try:
-                async with session.post(
-                    f"{self.base_url}/v1/chat/completions",
-                    data=payload,
-                    headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=600),
-                ) as response:
-                    status = response.status
-                    retry_after = _parse_retry_after(response.headers.get("Retry-After"))
-                    raw = await _read_capped(response, MAX_JSON_BYTES)
-            except (aiohttp.ClientError, asyncio.TimeoutError) as error:
-                if attempt < MAX_RETRIES:
-                    await interruptible_sleep(_retry_delay(attempt, None), self.interrupt_check)
-                    continue
-                raise SparkRayApiError(f"network request to SparkRay failed: {error!r}") from error
-            try:
-                parsed = json.loads(raw)
-            except (ValueError, UnicodeDecodeError):
-                parsed = {}
-            if 200 <= status < 300 and isinstance(parsed, dict):
-                return parsed
-            if status in RETRYABLE_HTTP and attempt < MAX_RETRIES:
-                await interruptible_sleep(_retry_delay(attempt, retry_after), self.interrupt_check)
-                continue
-            error = parsed.get("error") if isinstance(parsed, dict) else None
-            message = error.get("message") if isinstance(error, dict) else None
-            raise SparkRayApiError(
-                message or f"chat request failed with HTTP {status}",
-                status=status,
-                request_id=str((parsed or {}).get("request_id") or ""),
-            )
-        raise AssertionError("retry loop exited unexpectedly")
+        """``POST /v1/chat/completions``, which is paid.
+
+        Never resent automatically: the answer may already have been produced (and billed) when an
+        error comes back, and a resend would be a second paid request.
+        """
+        return await self._call(
+            "POST",
+            "/v1/chat/completions",
+            body=dict(body),
+            headers={"Idempotency-Key": idempotency_key},
+            timeout=CHAT_TIMEOUT_SECONDS,
+            retry=False,
+            envelope=False,
+            permission="run_models",
+        )
+
+
+class _UploadPutFailed(Exception):
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+# -- Task output -----------------------------------------------------------
+
+# Where result lists commonly appear in a task's model-specific output, in the order looked at.
+OUTPUT_LIST_KEYS = ("assets", "images", "videos", "audios", "outputs", "files", "resultUrls", "urls", "data")
+URL_FIELDS = ("url", "image_url", "imageUrl", "video_url", "videoUrl", "audio_url", "audioUrl", "output_url")
+MIME_FIELDS = ("mime", "mimeType", "contentType", "content_type")
+
+
+def _guess_mime(location: str) -> str:
+    path = urllib.parse.urlsplit(location).path if "://" in location else location
+    guessed, _ = mimetypes.guess_type(path)
+    return guessed or ""
+
+
+def output_assets(task: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The output files of a task as ``{key, url, mime, pending, unavailable}`` entries.
+
+    The output is model-specific JSON; result lists are looked for under the usual keys. Entries
+    are either objects (``key`` and/or a URL field, optional ``mime``) or bare URL strings.
+    """
+    output = task.get("output")
+    slots: list[Any] = []
+    if isinstance(output, list):
+        slots = output
+    elif isinstance(output, Mapping):
+        for name in OUTPUT_LIST_KEYS:
+            if isinstance(output.get(name), list):
+                slots = output[name]
+                break
+        else:
+            if any(isinstance(output.get(field), str) for field in URL_FIELDS):
+                slots = [output]
+    assets: list[dict[str, Any]] = []
+    for slot in slots:
+        if isinstance(slot, str):
+            if slot.startswith(("https://", "http://")):
+                assets.append(
+                    {"key": "", "url": slot, "mime": _guess_mime(slot), "pending": False, "unavailable": False}
+                )
+            continue
+        if not isinstance(slot, Mapping):
+            continue
+        url = next((str(slot[f]) for f in URL_FIELDS if isinstance(slot.get(f), str) and slot.get(f)), "")
+        key = str(slot.get("key") or "")
+        mime = next((str(slot[f]) for f in MIME_FIELDS if isinstance(slot.get(f), str) and slot.get(f)), "")
+        assets.append(
+            {
+                "key": key,
+                "url": url,
+                "mime": mime or _guess_mime(key or url),
+                "pending": slot.get("pending") is True,
+                "unavailable": slot.get("unavailable") is True or not (key or url),
+            }
+        )
+    return assets
 
 
 def _has_pending_assets(task: Mapping[str, Any]) -> bool:
     """A succeeded task can still have output files that have not landed yet."""
     if task.get("state") != "succeeded":
         return False
-    return any(
-        isinstance(asset, Mapping) and asset.get("pending") and not asset.get("unavailable")
-        for asset in output_assets(task)
-    )
+    return any(asset["pending"] and not asset["unavailable"] for asset in output_assets(task))
 
 
-def output_assets(task: Mapping[str, Any]) -> list[dict[str, Any]]:
-    output = task.get("output")
-    if not isinstance(output, Mapping):
-        return []
-    assets = output.get("assets")
-    if not isinstance(assets, list):
-        return []
-    return [dict(asset) for asset in assets if isinstance(asset, Mapping)]
+def output_available(task: Mapping[str, Any]) -> bool:
+    """Terminal and downloadable are separate facts: purged or expired outputs are gone."""
+    return task.get("contentState") not in ("purged", "expired") and task.get("output") is not None
 
 
 def output_text(task: Mapping[str, Any]) -> str | None:

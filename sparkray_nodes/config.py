@@ -7,6 +7,8 @@ first time someone shares a picture. It is read from, in order:
 1. the ``SPARKRAY_API_KEY`` environment variable;
 2. ``<ComfyUI user directory>/sparkray/config.json``, written by the settings panel.
 
+The per-run spending limit follows the same order (``SPARKRAY_MAX_COST_PER_RUN``, then the file).
+
 The config file is created with owner-only permissions where the platform supports it.
 """
 
@@ -25,6 +27,7 @@ ENV_API_KEY = "SPARKRAY_API_KEY"
 ENV_BASE_URL = "SPARKRAY_API_BASE_URL"
 ENV_CONFIG_DIR = "SPARKRAY_COMFYUI_HOME"
 ENV_LOCK_SETTINGS = "SPARKRAY_LOCK_SETTINGS"
+ENV_MAX_COST = "SPARKRAY_MAX_COST_PER_RUN"
 
 
 def config_dir() -> Path:
@@ -111,16 +114,32 @@ def get_base_url() -> str:
     return value.rstrip("/")
 
 
-def get_max_cost_per_run() -> Decimal | None:
-    """Spending ceiling for one node run, or None when no ceiling is set."""
-    raw = _read().get("maxCostPerRun")
-    if raw in (None, "", 0, "0"):
+def _positive(raw: Any) -> Decimal | None:
+    if raw is None or isinstance(raw, bool) or str(raw).strip() == "":
         return None
     try:
-        value = Decimal(str(raw))
+        value = Decimal(str(raw).strip())
     except InvalidOperation:
         return None
-    return value if value > 0 else None
+    return value if value.is_finite() and value > 0 else None
+
+
+def get_max_cost_per_run() -> Decimal | None:
+    """Spending limit for one node run, or None when no limit is set.
+
+    ``SPARKRAY_MAX_COST_PER_RUN`` wins over the value saved from the settings panel, the same way
+    the key does. Without a limit the nodes quote a run, show the price and stop before creating it.
+    """
+    return get_max_cost_source()[0]
+
+
+def get_max_cost_source() -> tuple[Decimal | None, str]:
+    """The limit and where it came from: ``env``, ``file`` or ``none``."""
+    env_value = os.environ.get(ENV_MAX_COST, "").strip()
+    if env_value:
+        return _positive(env_value), "env"
+    value = _positive(_read().get("maxCostPerRun"))
+    return value, "file" if value is not None else "none"
 
 
 def save_max_cost_per_run(value: Any) -> Decimal | None:
@@ -129,6 +148,8 @@ def save_max_cost_per_run(value: Any) -> Decimal | None:
         parsed = Decimal(str(value)) if value not in (None, "") else Decimal(0)
     except InvalidOperation as error:
         raise ValueError("maxCostPerRun must be a number of US dollars") from error
+    if not parsed.is_finite():
+        raise ValueError("maxCostPerRun must be a number of US dollars")
     if parsed < 0:
         raise ValueError("maxCostPerRun must not be negative")
     data["maxCostPerRun"] = str(parsed)
