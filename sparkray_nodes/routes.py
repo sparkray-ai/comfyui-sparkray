@@ -22,15 +22,20 @@ STATE: dict[str, Any] = {"source": "empty", "count": 0, "fetchedAt": None, "badg
 _registered = False
 
 
+BALANCE_FIELDS = ("balance", "available", "held", "currency")
+
+
 def _status_payload() -> dict[str, Any]:
     api_key, source = config.get_api_key()
-    ceiling = config.get_max_cost_per_run()
+    ceiling, ceiling_source = config.get_max_cost_source()
     return {
         "version": VERSION,
         "configured": bool(api_key),
         "keySource": source,
         "keyHint": config.key_hint(api_key),
+        # "0" means no limit is set: nodes quote a run and stop before creating it.
         "maxCostPerRun": str(ceiling) if ceiling is not None else "0",
+        "maxCostSource": ceiling_source,
         "catalog": {
             "source": STATE["source"],
             "count": STATE["count"],
@@ -142,7 +147,7 @@ def register() -> None:
         config.save_api_key(api_key)
         result: dict[str, Any] = {"ok": True, "verified": verified, **_status_payload()}
         if balance:
-            result["balance"] = {k: balance.get(k) for k in ("available", "held", "total")}
+            result["balance"] = {k: balance.get(k) for k in BALANCE_FIELDS}
         result["catalogRefresh"] = await _refresh_catalog(api_key)
         return web.json_response(result)
 
@@ -178,6 +183,6 @@ def register() -> None:
                 data = await client.balance()
         except SparkRayApiError as error:
             return web.json_response({"ok": False, "message": str(error)}, status=502)
-        return web.json_response({"ok": True, **{k: data.get(k) for k in ("available", "held", "total")}})
+        return web.json_response({"ok": True, **{k: data.get(k) for k in BALANCE_FIELDS}})
 
     _registered = True

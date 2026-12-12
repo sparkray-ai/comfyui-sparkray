@@ -45,5 +45,27 @@ class SettingsGuardTest(unittest.TestCase):
         self.assertEqual(routes._refuse_change(req, needs_json=True).status, 403)
 
 
+class StatusTest(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.TemporaryDirectory()
+        patcher = mock.patch.dict(os.environ, {config.ENV_CONFIG_DIR: self.home.name}, clear=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.home.cleanup)
+        for name in (config.ENV_API_KEY, config.ENV_MAX_COST):
+            os.environ.pop(name, None)
+
+    def test_status_never_returns_the_key_and_reports_the_limit_source(self):
+        config.save_api_key("sk-sr-test_0000")
+        status = routes._status_payload()
+        self.assertNotIn("sk-sr-test_0000", str(status))
+        self.assertEqual((status["maxCostPerRun"], status["maxCostSource"]), ("0", "none"))
+        config.save_max_cost_per_run("1.5")
+        self.assertEqual(routes._status_payload()["maxCostSource"], "file")
+
+    def test_balance_fields_follow_the_contract(self):
+        self.assertEqual(routes.BALANCE_FIELDS, ("balance", "available", "held", "currency"))
+
+
 if __name__ == "__main__":
     unittest.main()

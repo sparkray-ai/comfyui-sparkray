@@ -67,8 +67,8 @@ def badge_for(model: dict[str, Any]) -> dict[str, Any] | None:
         if str(row.get("unit") or "") != unit:
             continue
         amount = _decimal(row.get("price"))
-        if amount is None:
-            continue
+        if amount is None or not amount.is_finite() or amount <= 0:
+            continue  # a missing or zero price is never shown as $0
         table[str(row.get("variant") or "")] = str(row.get("price"))
         if lowest is None or amount < lowest:
             lowest = amount

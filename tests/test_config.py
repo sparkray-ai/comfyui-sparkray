@@ -16,6 +16,7 @@ class ConfigTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.addCleanup(self.home.cleanup)
         os.environ.pop(config.ENV_API_KEY, None)
+        os.environ.pop(config.ENV_MAX_COST, None)
 
     def test_no_key(self):
         self.assertEqual(config.get_api_key(), ("", "none"))
@@ -53,6 +54,22 @@ class ConfigTest(unittest.TestCase):
             config.save_max_cost_per_run("-1")
         with self.assertRaises(ValueError):
             config.save_max_cost_per_run("lots")
+
+    def test_cost_limit_from_the_environment_wins(self):
+        config.save_max_cost_per_run("5")
+        with mock.patch.dict(os.environ, {config.ENV_MAX_COST: "0.25"}):
+            self.assertEqual(config.get_max_cost_source(), (Decimal("0.25"), "env"))
+        for bad in ("0", "-1", "lots", "NaN", "Infinity"):
+            with self.subTest(bad=bad), mock.patch.dict(os.environ, {config.ENV_MAX_COST: bad}):
+                # A limit that does not parse is no limit, which means runs are stopped, not unlimited.
+                self.assertEqual(config.get_max_cost_source(), (None, "env"))
+        os.environ.pop(config.ENV_MAX_COST, None)
+        self.assertEqual(config.get_max_cost_source(), (Decimal("5"), "file"))
+
+    def test_a_non_finite_limit_is_refused(self):
+        for bad in ("NaN", "Infinity"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                config.save_max_cost_per_run(bad)
 
     def test_base_url(self):
         self.assertEqual(config.get_base_url(), "https://api.sparkray.ai")

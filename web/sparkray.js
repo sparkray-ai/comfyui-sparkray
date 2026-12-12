@@ -80,11 +80,11 @@ async function onKeyChange(value, previous) {
     return;
   }
   setSetting(KEY_SETTING, maskedLabel(result));
-  const balance = result.balance?.available;
+  const balance = formatUsd(result.balance?.available, { allowZero: true });
   toast(
     "success",
     "SparkRay connected",
-    balance !== undefined ? `Available balance: $${balance}` : "Key saved. It could not be checked right now.",
+    balance ? `Available balance: ${balance}` : "Key saved. This key cannot read the balance.",
   );
   const refresh = result.catalogRefresh;
   if (refresh?.restartNeeded) {
@@ -107,18 +107,24 @@ async function onCostChange(value) {
     headers: { "Content-Type": "application/json", "X-SparkRay-Settings": "1" },
     body: JSON.stringify({ maxCostPerRun: amount < 0 ? 0 : amount }),
   });
+  const result = await readJson(response);
   if (!response.ok) {
-    const result = await readJson(response);
     toast("error", "SparkRay", result.message || "Could not save the spending limit.");
+  } else if (result.maxCostSource === "env") {
+    toast("warn", "SparkRay", "SPARKRAY_MAX_COST_PER_RUN is set on the server, so that limit stays in use.");
   }
 }
 
 // -- Price badge -----------------------------------------------------------
 
-function formatUsd(value) {
+// A missing or unparseable amount, or a zero price, is no price at all: return "" rather than "$0".
+// A balance may really be zero, so it passes allowZero.
+function formatUsd(value, { allowZero = false } = {}) {
+  if (value === null || value === undefined || String(value).trim() === "") return "";
   const number = Number(value);
-  if (!Number.isFinite(number)) return `$${value}`;
-  let text = String(value);
+  if (!Number.isFinite(number) || number < 0 || (number === 0 && !allowZero)) return "";
+  let text = String(value).trim();
+  if (!/^\d+(\.\d+)?$/.test(text)) return "";
   if (!text.includes(".")) text = `${text}.00`;
   const [whole, fraction] = text.split(".");
   const trimmed = fraction.replace(/0+$/, "");
@@ -169,9 +175,10 @@ function priceText(node) {
   const spec = prices?.[node.comfyClass ?? node.type];
   if (!spec) return "";
   const unit = UNIT_SHORT[spec.unit] ?? spec.unit;
-  const price = spec.table?.[variantKey(spec, node)];
-  if (price !== undefined) return `${spec.approximate ? "~" : ""}${formatUsd(price)}/${unit}`;
-  return `from ${formatUsd(spec.from)}/${unit}`;
+  const price = formatUsd(spec.table?.[variantKey(spec, node)]);
+  if (price) return `${spec.approximate ? "~" : ""}${price}/${unit}`;
+  const from = formatUsd(spec.from);
+  return from ? `from ${from}/${unit}` : "";
 }
 
 function attachBadge(node) {
@@ -205,10 +212,11 @@ app.registerExtension({
     {
       id: COST_SETTING,
       category: ["SparkRay", "Spending", "Max cost per run"],
-      name: "Max cost per run (USD, 0 = no limit)",
+      name: "Max cost per run (USD)",
       tooltip:
-        "A node whose quoted price is above this stops before anything is charged. The quote is " +
-        "the most a run can cost.",
+        "Required before any paid run. Each run is quoted first (free); a run whose quoted worst case " +
+        "is above this is not submitted, and nothing is charged. While this is 0, runs are quoted " +
+        "and stopped without being submitted.",
       type: "number",
       defaultValue: 0,
       attrs: { min: 0, step: 0.5 },
@@ -232,6 +240,15 @@ app.registerExtension({
       const expected = maskedLabel(status);
       if (shown !== expected && (status.configured || shown.startsWith(MASK))) {
         await setSetting(KEY_SETTING, expected);
+      }
+      if (status.configured && status.maxCostSource === "none") {
+        toast(
+          "info",
+          "SparkRay",
+          "Set Settings > SparkRay > Max cost per run before running a SparkRay node. Until then, " +
+            "nodes show the quoted price and stop without submitting.",
+          12000,
+        );
       }
     } catch (error) {
       console.warn("[SparkRay] status unavailable", error);
