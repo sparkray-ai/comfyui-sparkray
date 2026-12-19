@@ -26,8 +26,9 @@ MODEL_DEFAULT = "model default"
 # Numeric fields without a default use this as their "leave it out" value.
 OMIT_NUMBER = -1
 
-# ComfyUI caps one Autogrow group at 100 sockets; nobody wires more than this many by hand.
-MAX_SOCKETS = 16
+# Default to 16 sockets when unspecified. Large reference sets support up to 30.
+DEFAULT_SOCKETS = 16
+MAX_SOCKETS = 30
 
 LORA_ITEM_KEYS = frozenset({"path", "scale"})
 # The import endpoint accepts an access token for this host only.
@@ -231,7 +232,7 @@ def _build_one(name: str, prop: dict[str, Any], ui: dict[str, Any], widget: Any,
             base.kind = media + "s"
             # minItems only bounds the array when it is sent; an optional group may be left empty.
             base.min_items = int(prop.get("minItems") or 1) if required else 0
-            base.max_items = max(1, min(int(prop.get("maxItems") or MAX_SOCKETS), MAX_SOCKETS))
+            base.max_items = max(1, min(int(prop.get("maxItems") or DEFAULT_SOCKETS), MAX_SOCKETS))
             return base
 
     if kind == "array" and _is_lora_list(prop):

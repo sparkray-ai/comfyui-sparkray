@@ -479,6 +479,29 @@ class SparkRayClient:
         """``{balance, available, held, currency}`` as decimal USD strings."""
         return await self.request("GET", "/api/v1/chat/credit", permission="read_balance")
 
+    async def prompt_enhance_offer(self) -> dict[str, Any]:
+        offer = await self.request("GET", "/console/v1/catalog/prompt-enhance", authenticated=False)
+        return offer if isinstance(offer, dict) and offer.get("available") is True else {}
+
+    async def enhance_prompt(
+        self, prompt: str, *, task_type: str, approach: str, look: str, idempotency_key: str
+    ) -> dict[str, Any]:
+        """Paid synchronous rewrite. Never resubmit automatically on an ambiguous outcome."""
+        body = {"prompt": prompt, "task": task_type, "approach": approach}
+        if look:
+            body["look"] = look
+        result = await self.request(
+            "POST",
+            "/api/v1/prompts/enhance",
+            body=body,
+            headers={"Idempotency-Key": idempotency_key},
+            permission="run_models",
+            retry=False,
+        )
+        if not isinstance(result, dict) or not isinstance(result.get("prompt"), str) or not result["prompt"].strip():
+            raise SparkRayApiError("The rewrite returned no prompt. Check your task history before retrying.")
+        return result
+
     # -- Tasks ------------------------------------------------------------
 
     async def quote(self, model: str, input_data: Mapping[str, Any]) -> dict[str, Any]:

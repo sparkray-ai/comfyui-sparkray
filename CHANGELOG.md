@@ -4,6 +4,7 @@
 
 ### Added
 
+- Prompt Enhance with a per-run USD check and 22 new entries in the offline catalog.
 - Spend guard on every paid model node: the run is quoted first (free), and is only created when the
   quote has a usable positive price and its worst case is within the per-run limit. The create sends
   `expectedCost` set to the quoted amount.

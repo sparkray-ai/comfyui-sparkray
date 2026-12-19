@@ -21,14 +21,14 @@ Every run is paid in US dollars from a prepaid balance, is quoted before it is s
 only submitted when the quote is within the per-run limit you set.
 
 <!-- stats:start -->
-**170 model nodes** (88 video, 66 image, 16 audio) from 99 model families, plus 25 text models in one Chat node.
+**191 model nodes** (102 video, 68 image, 21 audio) from 105 model families, plus 26 text models in one Chat node.
 <!-- stats:end -->
 
 ## At a glance
 
 | | |
 | --- | --- |
-| What it adds | One node per hosted model, a Chat node for text models, a LoRA node and a Task Result node |
+| What it adds | One node per hosted model, a Chat node for text models, LoRA, Prompt Enhance and Task Result nodes |
 | Inputs and outputs | Standard ComfyUI `IMAGE`, `MASK`, `VIDEO`, `AUDIO` and `STRING` |
 | Hardware | None: models run on SparkRay, so it works on laptops, Macs and CPU-only machines |
 | Dependencies | None beyond ComfyUI itself (Python 3.10+ and a ComfyUI with the V3 node API) |
@@ -81,26 +81,32 @@ to speech, and LoRA.
 
 ## Supported models
 
+The offline menu includes December 2026 catalog additions. Some controls and prices only appear
+after the live catalog loads, including advanced Suno editing options. Set an API key and restart
+ComfyUI to load the current schemas and prices.
+
 The node list follows the live SparkRay catalogue. At the time of this release:
 
 <!-- models:start -->
-### Video (88 nodes)
+### Video (102 nodes)
 
 | Maker | Models |
 | --- | --- |
+| ByteDance | [Seedance 2.6](https://sparkray.ai/models/seedance-2-6), [Seedance 2.5](https://sparkray.ai/models/seedance-2-5), [Seedance 2.0 Mini](https://sparkray.ai/models/seedance-2-0-mini), [Seedance 2.0](https://sparkray.ai/models/seedance-2-0), [Seedance 2.0 Fast](https://sparkray.ai/models/seedance-2-0-fast), [Seedance 1.5 Pro](https://sparkray.ai/models/seedance-1-5-pro) |
+| Meta | [Muse Video 2](https://sparkray.ai/models/meta-muse-video-2) |
+| Alibaba | [Wan 2.7 Video](https://sparkray.ai/models/wan-2-7-video), [Wan 3.0 Prime](https://sparkray.ai/models/wan-3-0-prime), [Wan 3.0](https://sparkray.ai/models/wan-3-0), [Wan 3.0 Pro Prime](https://sparkray.ai/models/wan-3-0-pro-prime), [Wan 3.0 Pro](https://sparkray.ai/models/wan-3-0-pro), [HappyHorse 1.1](https://sparkray.ai/models/happyhorse-1-1), [Wan 2.6 Flash](https://sparkray.ai/models/wan-2-6-flash), [Wan 2.6](https://sparkray.ai/models/wan-2-6), [Wan 2.5](https://sparkray.ai/models/wan-2-5), [Wan 2.2 Animate](https://sparkray.ai/models/wan-2-2-animate), [Wan 2.2 LoRA](https://sparkray.ai/models/wan-2-2-lora), [Wan 2.2](https://sparkray.ai/models/wan-2-2) |
 | MiniMax | [MiniMax H3 Singularity LoRA](https://sparkray.ai/models/minimax-h3-singularity-lora), [MiniMax H3 Max](https://sparkray.ai/models/minimax-h3-max), [MiniMax H3 LoRA](https://sparkray.ai/models/minimax-h3-lora), [MiniMax H3](https://sparkray.ai/models/minimax-h3) |
 | Lightricks | [LTX 2.5](https://sparkray.ai/models/ltx-2-5), [LTX-2 19B](https://sparkray.ai/models/ltx-2-19b), [LTX-2 19B LoRA](https://sparkray.ai/models/ltx-2-19b-lora) |
-| Alibaba | [Wan 3.0 Prime](https://sparkray.ai/models/wan-3-0-prime), [Wan 3.0](https://sparkray.ai/models/wan-3-0), [Wan 3.0 Pro Prime](https://sparkray.ai/models/wan-3-0-pro-prime), [Wan 3.0 Pro](https://sparkray.ai/models/wan-3-0-pro), [HappyHorse 1.1](https://sparkray.ai/models/happyhorse-1-1), [Wan 2.6 Flash](https://sparkray.ai/models/wan-2-6-flash), [Wan 2.6](https://sparkray.ai/models/wan-2-6), [Wan 2.5](https://sparkray.ai/models/wan-2-5), [Wan 2.2 Animate](https://sparkray.ai/models/wan-2-2-animate), [Wan 2.2 LoRA](https://sparkray.ai/models/wan-2-2-lora), [Wan 2.2](https://sparkray.ai/models/wan-2-2) |
-| ByteDance | [Seedance 2.5](https://sparkray.ai/models/seedance-2-5), [Seedance 2.0 Mini](https://sparkray.ai/models/seedance-2-0-mini), [Seedance 2.0](https://sparkray.ai/models/seedance-2-0), [Seedance 2.0 Fast](https://sparkray.ai/models/seedance-2-0-fast), [Seedance 1.5 Pro](https://sparkray.ai/models/seedance-1-5-pro) |
 | Kling | [Kling 3.0 Turbo](https://sparkray.ai/models/kling-3-0-turbo), [Kling O3](https://sparkray.ai/models/kling-o3), [Kling 3.0](https://sparkray.ai/models/kling-3-0), [Kling Avatar 2.0](https://sparkray.ai/models/kling-avatar-2-0), [Kling 2.6](https://sparkray.ai/models/kling-2-6), [Kling 2.5 Turbo](https://sparkray.ai/models/kling-2-5-turbo), [Kling 2.1 Master](https://sparkray.ai/models/kling-2-1-master), [Kling 2.1](https://sparkray.ai/models/kling-2-1) |
 | Vidu | [Vidu Q3 Turbo](https://sparkray.ai/models/vidu-q3-turbo), [Vidu Q3](https://sparkray.ai/models/vidu-q3), [Vidu Q3 Pro](https://sparkray.ai/models/vidu-q3-pro) |
 | Tencent | [HunyuanVideo 1.5](https://sparkray.ai/models/hunyuan-video-1-5) |
 | SparkRay tools | [Video Character Swap](https://sparkray.ai/models/character-swap-v1), [Video Head Swap](https://sparkray.ai/models/head-swap-video-v1), [Video Face Swap](https://sparkray.ai/models/face-swap-video-v1), [Video Upscaler](https://sparkray.ai/models/video-upscaler-v1), [Talking Avatar](https://sparkray.ai/models/talking-avatar-v1), [Lip Sync](https://sparkray.ai/models/lip-sync-v1), [Video Sound Effects](https://sparkray.ai/models/foley-v1) |
 
-### Image (66 nodes)
+### Image (68 nodes)
 
 | Maker | Models |
 | --- | --- |
+| Meta | [Muse Image 2](https://sparkray.ai/models/meta-muse-image-2) |
 | Alibaba | [Qwen Image 2.1](https://sparkray.ai/models/qwen-image-2-1), [Qwen Image 2.1 LoRA](https://sparkray.ai/models/qwen-image-2-1-lora), [Qwen Image 3.0 Pro](https://sparkray.ai/models/qwen-image-3-0-pro), [Qwen Image 3.0](https://sparkray.ai/models/qwen-image-3-0), [Wan 2.7 Pro](https://sparkray.ai/models/wan-2-7-pro), [Wan 2.7](https://sparkray.ai/models/wan-2-7), [Qwen Image 2](https://sparkray.ai/models/alibaba-qwen-image-2), [Z-Image Base LoRA](https://sparkray.ai/models/z-image-base-lora), [Qwen Image 2512 LoRA](https://sparkray.ai/models/qwen-image-2512-lora), [Z-Image](https://sparkray.ai/models/z-image), [Z-Image Turbo LoRA](https://sparkray.ai/models/z-image-turbo-lora) |
 | ByteDance | [Seedream 5.0 Flash](https://sparkray.ai/models/seedream-5-0-flash), [Seedream 5.0 Pro](https://sparkray.ai/models/seedream-5-0-pro), [Seedream 5.0 Lite](https://sparkray.ai/models/seedream-5-0-lite), [Seedream 4.0](https://sparkray.ai/models/seedream-4-0) |
 | OpenAI | [GPT Image 2.5 Sunburst](https://sparkray.ai/models/gpt-image-2-5-sunburst), [GPT Image 2.5 Flare](https://sparkray.ai/models/gpt-image-2-5-flare), [GPT Image 2](https://sparkray.ai/models/gpt-image-2) |
@@ -114,12 +120,12 @@ The node list follows the live SparkRay catalogue. At the time of this release:
 | Black Forest Labs | [FLUX.1 Dev LoRA](https://sparkray.ai/models/flux-1-dev-lora) |
 | SparkRay tools | [Face Swap Pro](https://sparkray.ai/models/face-swap-pro-v1), [Face Swap Plus](https://sparkray.ai/models/face-swap-v1-plus), [Celebrity Look-Alike](https://sparkray.ai/models/look-alike-v1), [Face Swap](https://sparkray.ai/models/face-swap-v1), [Head Swap](https://sparkray.ai/models/head-swap-v1), [Background Remover](https://sparkray.ai/models/background-remover-v1), [Image Upscaler](https://sparkray.ai/models/image-upscaler-v1), [Object Eraser](https://sparkray.ai/models/object-eraser-v1), [Image Expander](https://sparkray.ai/models/image-expander-v1) |
 
-### Audio (16 nodes)
+### Audio (21 nodes)
 
 | Maker | Models |
 | --- | --- |
+| Suno | [Suno v6.1](https://sparkray.ai/models/suno-v6-1), [Suno v6.1 Wild](https://sparkray.ai/models/suno-v6-1-wild), [Suno v6 Mini](https://sparkray.ai/models/suno-v6-mini), [Suno v6 Wild](https://sparkray.ai/models/suno-v6-wild), [Suno v6](https://sparkray.ai/models/suno-v6) |
 | Google | [Gemini 3.8 Flash-Lite TTS](https://sparkray.ai/models/gemini-3-8-flash-lite-tts), [Gemini 3.8 Flash TTS](https://sparkray.ai/models/gemini-3-8-flash-tts), [Gemini 2.5 Pro TTS](https://sparkray.ai/models/gemini-2-5-pro-tts) |
-| Suno | [Suno v6 Mini](https://sparkray.ai/models/suno-v6-mini), [Suno v6 Wild](https://sparkray.ai/models/suno-v6-wild), [Suno v6](https://sparkray.ai/models/suno-v6) |
 | HeartMuLa | [HeartMuLa Transcribe](https://sparkray.ai/models/heartmula-transcribe) |
 | ByteDance | [Seed Audio 1.0](https://sparkray.ai/models/seed-audio-1-0), [Seed Speech 2.0](https://sparkray.ai/models/seed-speech-2-0) |
 | MiniMax | [MiniMax Music 3.0](https://sparkray.ai/models/minimax-music-3-0), [MiniMax Speech 2.8 HD](https://sparkray.ai/models/minimax-speech-2-8-hd), [MiniMax Speech 2.8 Turbo](https://sparkray.ai/models/minimax-speech-2-8-turbo) |
@@ -127,9 +133,9 @@ The node list follows the live SparkRay catalogue. At the time of this release:
 | Alibaba | [Qwen3 TTS](https://sparkray.ai/models/qwen-3-tts) |
 | Resemble AI | [Chatterbox](https://sparkray.ai/models/chatterbox-v1) |
 
-### Text (25 models in the SparkRay Chat node)
+### Text (26 models in the SparkRay Chat node)
 
-Claude Sonnet 5.5, Claude Opus 5.5, Grok 4.7, DeepSeek V4.1 Flash, GLM 5.3 Flash, GLM 5.3, DeepSeek V4 Pro, Gemini 3.7 Flash, Grok 4.6, DeepSeek V4 Flash, Claude Opus 5, Gemini 3.5 Flash-Lite, Kimi K3, Grok 4.5, Claude Sonnet 5, GLM 5.2, Claude Fable 5, Grok 4.3, Gemini 3.1 Pro Preview, Claude Sonnet 4.6, Claude Opus 4.6, Gemini 3 Flash Preview, Claude Opus 4.5, Claude Sonnet 4.5, Gemini 2.5 Flash.
+Mistral Large 4.0, Claude Sonnet 5.5, Claude Opus 5.5, Grok 4.7, DeepSeek V4.1 Flash, GLM 5.3 Flash, GLM 5.3, DeepSeek V4 Pro, Gemini 3.7 Flash, Grok 4.6, DeepSeek V4 Flash, Claude Opus 5, Gemini 3.5 Flash-Lite, Kimi K3, Grok 4.5, Claude Sonnet 5, GLM 5.2, Claude Fable 5, Grok 4.3, Gemini 3.1 Pro Preview, Claude Sonnet 4.6, Claude Opus 4.6, Gemini 3 Flash Preview, Claude Opus 4.5, Claude Sonnet 4.5, Gemini 2.5 Flash.
 
 Every node with its model ID and starting price: [MODELS.md](MODELS.md).
 <!-- models:end -->
@@ -145,6 +151,9 @@ Every node with its model ID and starting price: [MODELS.md](MODELS.md).
   when `return_last_frame` is on), audio nodes return `AUDIO`, image nodes return `IMAGE`, and
   background removal also returns an `alpha` mask. Transcription returns `STRING`. Every model node
   also returns its `task id`.
+- **SparkRay Prompt Enhance** rewrites a prompt for a chosen task, approach and optional look.
+  It checks the current maximum USD reservation against your per-run limit before sending the
+  paid rewrite. Connect the resulting text to a model node. Generation is billed separately.
 - **SparkRay Task Result** takes a task ID and returns that task's images, video, audio and text. It
   waits for the task if it is still running. It only reads: it never starts a task and never charges.
 - **SparkRay Chat** sends a prompt, optional system instructions and optional images to any text

@@ -81,6 +81,8 @@ ACCEPTED = (
 )
 
 ROUTES = (
+    ("GET", "/console/v1/catalog/prompt-enhance", "offer"),
+    ("POST", "/api/v1/prompts/enhance", "enhance"),
     ("GET", "/api/v1/models", "models"),
     ("POST", "/api/v1/jobs/quote", "quote"),
     ("POST", "/v1/tasks", "create"),

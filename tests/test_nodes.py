@@ -50,10 +50,10 @@ class BuildTest(unittest.TestCase):
         built, badges = nodes.build_all(items)
         ids = [node.define_schema().kwargs["node_id"] for node in built]
         self.assertEqual(len(ids), len(set(ids)))
-        for fixed in ("SparkRay_LoRA", "SparkRay_TaskResult", "SparkRay_Chat"):
+        for fixed in ("SparkRay_LoRA", "SparkRay_TaskResult", "SparkRay_Chat", "SparkRay_PromptEnhance"):
             self.assertIn(fixed, ids)
         media = [m for m in items if m.get("modality") != "text" and "chat" not in (m.get("tasks") or [])]
-        self.assertEqual(len(ids), len([m for m in media if m.get("enabled") is not False]) + 3)
+        self.assertEqual(len(ids), len([m for m in media if m.get("enabled") is not False]) + 4)
         self.assertTrue(badges)
 
     def test_task_result_only_reads(self):
@@ -116,6 +116,27 @@ class NodeRunTest(unittest.IsolatedAsyncioTestCase):
 
     async def run_node(self):
         return await nodes.run_model(TRANSCRIBE, self.specs, self.plan, "12", {"prompt": "hello"})
+
+    async def test_prompt_enhancement_uses_the_offer_and_returns_the_rewrite(self):
+        self.api.replies["offer"] = [(200, envelope({"available": True, "maxCostUsd": "0.007"}))]
+        result = {"prompt": "Sunrise", "costUsd": "0.001", "taskId": "sr_1", "settled": True}
+        self.api.replies["enhance"] = [(200, envelope(result))]
+        output = await nodes.SparkRayPromptEnhance.execute("sun", "text-to-image", "expand", "anime")
+        self.assertEqual(output.values, ("Sunrise", "0.001", "sr_1"))
+        self.assertNotIn("Authorization", self.api.calls("offer")[0]["headers"])
+        request = self.api.calls("enhance")[0]
+        self.assertTrue(request["headers"]["Idempotency-Key"])
+        self.assertEqual(request["headers"]["Authorization"], f"Bearer {FAKE_KEY}")
+        self.assertEqual(request["body"], {
+            "task": "text-to-image", "prompt": "sun", "approach": "expand", "look": "anime",
+        })
+
+    async def test_enhancement_blocks_missing_or_excessive_prices(self):
+        for offer in [{"available": False}, {"available": True, "maxCostUsd": "0.11"}]:
+            self.api.replies["offer"] = [(200, envelope(offer))]
+            with self.assertRaises(spend.SpendBlocked):
+                await nodes.SparkRayPromptEnhance.execute("sun", "text-to-image", "expand", "none")
+        self.assertEqual(self.api.calls("enhance"), [])
 
     async def test_within_the_limit_the_node_returns_the_same_task(self):
         self.api.replies["quote"] = [(200, quote("0.05"))]

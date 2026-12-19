@@ -15,7 +15,7 @@ from typing import Any
 
 from comfy_api.latest import io
 
-from . import config, media, runner
+from . import config, media, runner, spend
 from .client import (
     SparkRayApiError,
     SparkRayClient,
@@ -575,6 +575,61 @@ class SparkRayLoRA(io.ComfyNode):
 # -- Task result -----------------------------------------------------------
 
 
+class SparkRayPromptEnhance(io.ComfyNode):
+    """A paid prompt rewrite, separate from generation."""
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="SparkRay_PromptEnhance",
+            display_name="SparkRay Prompt Enhance",
+            category="SparkRay/Utils",
+            description="Rewrite a prompt. The maximum USD reservation must fit your per-run limit.",
+            inputs=[
+                io.String.Input("prompt", multiline=True, default=""),
+                io.Combo.Input(
+                    "task_type",
+                    options=[
+                        "text-to-image", "image-edit", "image-to-image", "text-to-video", "image-to-video",
+                        "reference-to-video", "video-edit", "video-extend", "character-animation", "chat",
+                    ],
+                    default="text-to-image",
+                ),
+                io.Combo.Input(
+                    "approach", options=["balanced", "expand", "tighten", "polish", "structure"], default="balanced"
+                ),
+                io.Combo.Input(
+                    "look",
+                    options=["none", "cinematic", "photoreal", "anime", "illustration", "3d-render", "product-shot"],
+                    default="none",
+                ),
+            ],
+            outputs=[
+                io.String.Output("prompt", display_name="enhanced prompt"),
+                io.String.Output("cost_usd", display_name="cost (USD)"),
+                io.String.Output("task_id", display_name="task id"),
+            ],
+        )
+
+    @classmethod
+    async def execute(cls, prompt: str, task_type: str, approach: str, look: str) -> io.NodeOutput:
+        prompt = prompt.strip()
+        if not 1 <= len(prompt) <= 4000:
+            raise ValueError("Enter a prompt with 1 to 4000 characters.")
+        api_key, _ = config.get_api_key()
+        if not api_key:
+            raise ValueError(NO_KEY_MESSAGE)
+        async with SparkRayClient(api_key, config.get_base_url(), interrupt_check=_interrupt_check) as client:
+            offer = await client.prompt_enhance_offer()
+            maximum = spend.usable_quote({"amountUsd": offer.get("maxCostUsd")})
+            spend.check(maximum, config.get_max_cost_per_run())
+            result = await client.enhance_prompt(
+                prompt, task_type=task_type, approach=approach, look="" if look == "none" else look,
+                idempotency_key=str(uuid.uuid4()),
+            )
+        return io.NodeOutput(result["prompt"], result.get("costUsd", ""), result.get("taskId", ""))
+
+
 class SparkRayTaskResult(io.ComfyNode):
     """Reads a task that was already started. It never creates or pays for anything."""
 
@@ -785,7 +840,7 @@ def _badge_labels(specs: list[FieldSpec], badge: dict[str, Any]) -> dict[str, di
 
 def build_all(items: list[dict[str, Any]]) -> tuple[list[type[io.ComfyNode]], dict[str, Any]]:
     """Node classes for the catalogue, plus the price badge table keyed by node type."""
-    nodes: list[type[io.ComfyNode]] = [SparkRayLoRA, SparkRayTaskResult]
+    nodes: list[type[io.ComfyNode]] = [SparkRayLoRA, SparkRayTaskResult, SparkRayPromptEnhance]
     badges: dict[str, Any] = {}
     seen: set[str] = set()
     chat_models: list[dict[str, Any]] = []

@@ -1,6 +1,1457 @@
 {
   "fetchedAt": "2026-12-09T00:00:00Z",
+  "supplementedAt": "2026-12-20",
   "items": [
+    {
+      "model": "bytedance/seedance-2.6/image-to-video",
+      "displayName": "Seedance 2.6 \u00b7 Image To Video",
+      "familyDisplayName": "Seedance 2.6",
+      "provider": "ByteDance",
+      "modality": "video",
+      "tasks": [
+        "image-to-video"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "image_url"
+        ],
+        "properties": {
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 4,
+            "maximum": 30,
+            "default": 5
+          },
+          "enable_web_search": {
+            "type": "boolean"
+          },
+          "generate_audio": {
+            "type": "boolean"
+          },
+          "image_url": {
+            "type": "string",
+            "x-ui": {
+              "widget": "upload",
+              "order": 90
+            }
+          },
+          "last_image_url": {
+            "type": "string",
+            "x-ui": {
+              "widget": "upload",
+              "order": 90
+            }
+          },
+          "output_format": {
+            "type": "string",
+            "enum": [
+              "mp4",
+              "mov"
+            ],
+            "default": "mp4"
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            }
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "720p",
+              "1080p",
+              "4k"
+            ],
+            "default": "720p"
+          },
+          "return_last_frame": {
+            "type": "boolean"
+          },
+          "seed": {
+            "type": "integer"
+          },
+          "watermark": {
+            "type": "boolean"
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "seedance-2-6"
+    },
+    {
+      "model": "bytedance/seedance-2.6/reference-to-video",
+      "displayName": "Seedance 2.6 \u00b7 Reference To Video",
+      "familyDisplayName": "Seedance 2.6",
+      "provider": "ByteDance",
+      "modality": "video",
+      "tasks": [
+        "reference-to-video"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt"
+        ],
+        "properties": {
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "16:9",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4",
+              "21:9",
+              "adaptive"
+            ]
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 4,
+            "maximum": 30,
+            "default": 5
+          },
+          "enable_web_search": {
+            "type": "boolean"
+          },
+          "generate_audio": {
+            "type": "boolean"
+          },
+          "output_format": {
+            "type": "string",
+            "enum": [
+              "mp4",
+              "mov"
+            ],
+            "default": "mp4"
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            }
+          },
+          "reference_audio_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "x-ui": {
+              "widget": "multi-upload",
+              "order": 85
+            },
+            "maxItems": 10
+          },
+          "reference_image_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "x-ui": {
+              "widget": "multi-upload",
+              "order": 85
+            },
+            "maxItems": 30
+          },
+          "reference_video_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "x-ui": {
+              "widget": "multi-upload",
+              "order": 85
+            },
+            "maxItems": 10
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "720p",
+              "1080p",
+              "4k"
+            ],
+            "default": "720p"
+          },
+          "return_last_frame": {
+            "type": "boolean"
+          },
+          "seed": {
+            "type": "integer"
+          },
+          "watermark": {
+            "type": "boolean"
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "seedance-2-6"
+    },
+    {
+      "model": "bytedance/seedance-2.6/text-to-video",
+      "displayName": "Seedance 2.6 \u00b7 Text To Video",
+      "familyDisplayName": "Seedance 2.6",
+      "provider": "ByteDance",
+      "modality": "video",
+      "tasks": [
+        "text-to-video"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt"
+        ],
+        "properties": {
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "16:9",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4",
+              "21:9",
+              "adaptive"
+            ]
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 4,
+            "maximum": 30,
+            "default": 5
+          },
+          "enable_web_search": {
+            "type": "boolean"
+          },
+          "generate_audio": {
+            "type": "boolean"
+          },
+          "output_format": {
+            "type": "string",
+            "enum": [
+              "mp4",
+              "mov"
+            ],
+            "default": "mp4"
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            }
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "720p",
+              "1080p",
+              "4k"
+            ],
+            "default": "720p"
+          },
+          "return_last_frame": {
+            "type": "boolean"
+          },
+          "seed": {
+            "type": "integer"
+          },
+          "watermark": {
+            "type": "boolean"
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "seedance-2-6"
+    },
+    {
+      "model": "bytedance/seedance-2.6/video-edit",
+      "displayName": "Seedance 2.6 \u00b7 Video Edit",
+      "familyDisplayName": "Seedance 2.6",
+      "provider": "ByteDance",
+      "modality": "video",
+      "tasks": [
+        "video-edit"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "video_url"
+        ],
+        "properties": {
+          "generate_audio": {
+            "type": "boolean"
+          },
+          "output_format": {
+            "type": "string",
+            "enum": [
+              "mp4",
+              "mov"
+            ],
+            "default": "mp4"
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            }
+          },
+          "reference_audio_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "x-ui": {
+              "widget": "multi-upload",
+              "order": 85
+            }
+          },
+          "reference_image_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "x-ui": {
+              "widget": "multi-upload",
+              "order": 85
+            }
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "720p",
+              "1080p",
+              "4k"
+            ],
+            "default": "720p"
+          },
+          "return_last_frame": {
+            "type": "boolean"
+          },
+          "seed": {
+            "type": "integer"
+          },
+          "video_url": {
+            "type": "string",
+            "x-ui": {
+              "widget": "upload",
+              "order": 90
+            }
+          },
+          "watermark": {
+            "type": "boolean"
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "seedance-2-6"
+    },
+    {
+      "model": "bytedance/seedance-2.6/video-extend",
+      "displayName": "Seedance 2.6 \u00b7 Video Extend",
+      "familyDisplayName": "Seedance 2.6",
+      "provider": "ByteDance",
+      "modality": "video",
+      "tasks": [
+        "video-extend"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "video_url"
+        ],
+        "properties": {
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 4,
+            "maximum": 30,
+            "default": 5
+          },
+          "enable_web_search": {
+            "type": "boolean"
+          },
+          "generate_audio": {
+            "type": "boolean"
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            }
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "720p",
+              "1080p",
+              "4k"
+            ],
+            "default": "720p"
+          },
+          "seed": {
+            "type": "integer"
+          },
+          "video_url": {
+            "type": "string",
+            "x-ui": {
+              "widget": "upload",
+              "order": 90
+            }
+          },
+          "watermark": {
+            "type": "boolean"
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "seedance-2-6"
+    },
+    {
+      "model": "meta/muse-image-2/edit",
+      "displayName": "Muse Image 2 \u00b7 Edit",
+      "familyDisplayName": "Muse Image 2",
+      "provider": "Meta",
+      "modality": "image",
+      "tasks": [
+        "image-to-image"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "image_urls"
+        ],
+        "properties": {
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "1:1",
+              "16:9",
+              "9:16",
+              "4:3",
+              "3:4",
+              "3:2",
+              "2:3",
+              "21:9",
+              "9:21",
+              "4:1",
+              "1:4"
+            ]
+          },
+          "image_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "x-ui": {
+              "widget": "multi-upload",
+              "order": 85
+            },
+            "maxItems": 10
+          },
+          "output_format": {
+            "type": "string",
+            "enum": [
+              "jpeg",
+              "png",
+              "webp"
+            ],
+            "default": "jpeg"
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            }
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "1k",
+              "2k"
+            ],
+            "default": "2k"
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "meta-muse-image-2"
+    },
+    {
+      "model": "meta/muse-image-2/text-to-image",
+      "displayName": "Muse Image 2 \u00b7 Text To Image",
+      "familyDisplayName": "Muse Image 2",
+      "provider": "Meta",
+      "modality": "image",
+      "tasks": [
+        "text-to-image"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt"
+        ],
+        "properties": {
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "1:1",
+              "16:9",
+              "9:16",
+              "4:3",
+              "3:4",
+              "3:2",
+              "2:3",
+              "21:9",
+              "9:21",
+              "4:1",
+              "1:4"
+            ]
+          },
+          "output_format": {
+            "type": "string",
+            "enum": [
+              "jpeg",
+              "png",
+              "webp"
+            ],
+            "default": "jpeg"
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            }
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "1k",
+              "2k"
+            ],
+            "default": "2k"
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "meta-muse-image-2"
+    },
+    {
+      "model": "meta/muse-video-2/image-to-video",
+      "displayName": "Muse Video 2 \u00b7 Image To Video",
+      "familyDisplayName": "Muse Video 2",
+      "provider": "Meta",
+      "modality": "video",
+      "tasks": [
+        "image-to-video"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "image_url"
+        ],
+        "properties": {
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "16:9",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4",
+              "21:9"
+            ]
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 4,
+            "maximum": 30
+          },
+          "image_url": {
+            "type": "string",
+            "x-ui": {
+              "widget": "upload",
+              "order": 90
+            }
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            }
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "meta-muse-video-2"
+    },
+    {
+      "model": "meta/muse-video-2/reference-to-video",
+      "displayName": "Muse Video 2 \u00b7 Reference To Video",
+      "familyDisplayName": "Muse Video 2",
+      "provider": "Meta",
+      "modality": "video",
+      "tasks": [
+        "reference-to-video"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "reference_image_urls"
+        ],
+        "properties": {
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "16:9",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4",
+              "21:9"
+            ]
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 4,
+            "maximum": 30
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            }
+          },
+          "reference_audio_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "x-ui": {
+              "widget": "multi-upload",
+              "order": 85
+            },
+            "maxItems": 5
+          },
+          "reference_image_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "x-ui": {
+              "widget": "multi-upload",
+              "order": 85
+            },
+            "maxItems": 20
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "meta-muse-video-2"
+    },
+    {
+      "model": "meta/muse-video-2/text-to-video",
+      "displayName": "Muse Video 2 \u00b7 Text To Video",
+      "familyDisplayName": "Muse Video 2",
+      "provider": "Meta",
+      "modality": "video",
+      "tasks": [
+        "text-to-video"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt"
+        ],
+        "properties": {
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "16:9",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4",
+              "21:9"
+            ]
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 4,
+            "maximum": 30
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            }
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "meta-muse-video-2"
+    },
+    {
+      "model": "meta/muse-video-2/video-edit",
+      "displayName": "Muse Video 2 \u00b7 Video Edit",
+      "familyDisplayName": "Muse Video 2",
+      "provider": "Meta",
+      "modality": "video",
+      "tasks": [
+        "video-edit"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "video_url"
+        ],
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            }
+          },
+          "reference_audio_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "x-ui": {
+              "widget": "multi-upload",
+              "order": 85
+            }
+          },
+          "reference_image_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "x-ui": {
+              "widget": "multi-upload",
+              "order": 85
+            }
+          },
+          "video_url": {
+            "type": "string",
+            "x-ui": {
+              "widget": "upload",
+              "order": 90
+            }
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "meta-muse-video-2"
+    },
+    {
+      "model": "meta/muse-video-2/video-extend",
+      "displayName": "Muse Video 2 \u00b7 Video Extend",
+      "familyDisplayName": "Muse Video 2",
+      "provider": "Meta",
+      "modality": "video",
+      "tasks": [
+        "video-extend"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "video_url"
+        ],
+        "properties": {
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 4,
+            "maximum": 30
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            }
+          },
+          "reference_audio_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "x-ui": {
+              "widget": "multi-upload",
+              "order": 85
+            }
+          },
+          "reference_image_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "x-ui": {
+              "widget": "multi-upload",
+              "order": 85
+            }
+          },
+          "video_url": {
+            "type": "string",
+            "x-ui": {
+              "widget": "upload",
+              "order": 90
+            }
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "meta-muse-video-2"
+    },
+    {
+      "model": "alibaba/wan-2.7-video/image-to-video",
+      "displayName": "Wan 2.7 Video \u00b7 Image To Video",
+      "familyDisplayName": "Wan 2.7 Video",
+      "provider": "Alibaba",
+      "modality": "video",
+      "tasks": [
+        "image-to-video"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "image_url"
+        ],
+        "properties": {
+          "audio_url": {
+            "type": "string",
+            "x-ui": {
+              "widget": "upload",
+              "order": 90
+            }
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 15,
+            "default": 5
+          },
+          "image_url": {
+            "type": "string",
+            "x-ui": {
+              "widget": "upload",
+              "order": 90
+            }
+          },
+          "last_image_url": {
+            "type": "string",
+            "x-ui": {
+              "widget": "upload",
+              "order": 90
+            }
+          },
+          "negative_prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 50
+            },
+            "maxLength": 500
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            },
+            "maxLength": 5000
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "720p",
+              "1080p"
+            ],
+            "default": "720p"
+          },
+          "seed": {
+            "type": "integer"
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "wan-2-7-video"
+    },
+    {
+      "model": "alibaba/wan-2.7-video/reference-to-video",
+      "displayName": "Wan 2.7 Video \u00b7 Reference To Video",
+      "familyDisplayName": "Wan 2.7 Video",
+      "provider": "Alibaba",
+      "modality": "video",
+      "tasks": [
+        "reference-to-video"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt"
+        ],
+        "properties": {
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "16:9",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4"
+            ]
+          },
+          "audio_url": {
+            "type": "string",
+            "x-ui": {
+              "widget": "upload",
+              "order": 90
+            }
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 10,
+            "default": 5
+          },
+          "image_url": {
+            "type": "string",
+            "x-ui": {
+              "widget": "upload",
+              "order": 90
+            }
+          },
+          "negative_prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 50
+            },
+            "maxLength": 500
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            },
+            "maxLength": 5000
+          },
+          "reference_image_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "x-ui": {
+              "widget": "multi-upload",
+              "order": 85
+            },
+            "maxItems": 5
+          },
+          "reference_video_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "x-ui": {
+              "widget": "multi-upload",
+              "order": 85
+            },
+            "maxItems": 5
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "720p",
+              "1080p"
+            ],
+            "default": "720p"
+          },
+          "seed": {
+            "type": "integer"
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "wan-2-7-video"
+    },
+    {
+      "model": "alibaba/wan-2.7-video/text-to-video",
+      "displayName": "Wan 2.7 Video \u00b7 Text To Video",
+      "familyDisplayName": "Wan 2.7 Video",
+      "provider": "Alibaba",
+      "modality": "video",
+      "tasks": [
+        "text-to-video"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt"
+        ],
+        "properties": {
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "16:9",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4"
+            ]
+          },
+          "audio_url": {
+            "type": "string",
+            "x-ui": {
+              "widget": "upload",
+              "order": 90
+            }
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 15,
+            "default": 5
+          },
+          "negative_prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 50
+            },
+            "maxLength": 500
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            },
+            "maxLength": 5000
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "720p",
+              "1080p"
+            ],
+            "default": "720p"
+          },
+          "seed": {
+            "type": "integer"
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "wan-2-7-video"
+    },
+    {
+      "model": "alibaba/wan-2.7-video/video-edit",
+      "displayName": "Wan 2.7 Video \u00b7 Video Edit",
+      "familyDisplayName": "Wan 2.7 Video",
+      "provider": "Alibaba",
+      "modality": "video",
+      "tasks": [
+        "video-edit"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "video_url"
+        ],
+        "properties": {
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "adaptive",
+              "16:9",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4"
+            ]
+          },
+          "keep_original_audio": {
+            "type": "boolean"
+          },
+          "negative_prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 50
+            },
+            "maxLength": 500
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            },
+            "maxLength": 5000
+          },
+          "reference_image_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "x-ui": {
+              "widget": "multi-upload",
+              "order": 85
+            },
+            "maxItems": 4
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "720p",
+              "1080p"
+            ],
+            "default": "720p"
+          },
+          "seed": {
+            "type": "integer"
+          },
+          "video_url": {
+            "type": "string",
+            "x-ui": {
+              "widget": "upload",
+              "order": 90
+            }
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "wan-2-7-video"
+    },
+    {
+      "model": "mistral/large-4.0/chat",
+      "displayName": "Mistral Large 4.0 \u00b7 Chat",
+      "familyDisplayName": "Mistral Large 4.0",
+      "provider": "Mistral",
+      "modality": "text",
+      "tasks": [
+        "chat"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "messages"
+        ],
+        "properties": {
+          "max_tokens": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 262144,
+            "default": 8192
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "parallel_tool_calls": {
+            "type": "boolean"
+          },
+          "reasoning_effort": {
+            "type": "string",
+            "enum": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ],
+            "default": "medium"
+          },
+          "response_format": {
+            "type": "object"
+          },
+          "seed": {
+            "type": "integer"
+          },
+          "stop": {
+            "type": [
+              "string",
+              "array"
+            ],
+            "items": {
+              "type": "string",
+              "maxLength": 32
+            },
+            "maxItems": 4
+          },
+          "temperature": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2
+          },
+          "tool_choice": {
+            "type": [
+              "string",
+              "object"
+            ]
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "top_p": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "mistral-large-4-0"
+    },
+    {
+      "model": "suno/v6.1/audio-cover",
+      "displayName": "Suno v6.1 \u00b7 Audio Cover",
+      "familyDisplayName": "Suno v6.1",
+      "provider": "Suno",
+      "modality": "audio",
+      "tasks": [
+        "audio-cover"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "audio_url"
+        ],
+        "properties": {
+          "audio_url": {
+            "type": "string",
+            "x-ui": {
+              "widget": "upload",
+              "order": 90
+            }
+          },
+          "instrumental": {
+            "type": "boolean"
+          },
+          "lyrics": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 50
+            }
+          },
+          "max_mode": {
+            "type": "boolean"
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            }
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "suno-v6-1"
+    },
+    {
+      "model": "suno/v6.1/audio-extend",
+      "displayName": "Suno v6.1 \u00b7 Audio Extend",
+      "familyDisplayName": "Suno v6.1",
+      "provider": "Suno",
+      "modality": "audio",
+      "tasks": [
+        "audio-extend"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "audio_url"
+        ],
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            }
+          },
+          "audio_url": {
+            "type": "string",
+            "x-ui": {
+              "widget": "upload",
+              "order": 90
+            }
+          },
+          "max_mode": {
+            "type": "boolean"
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "suno-v6-1"
+    },
+    {
+      "model": "suno/v6.1/audio-inpaint",
+      "displayName": "Suno v6.1 \u00b7 Audio Inpaint",
+      "familyDisplayName": "Suno v6.1",
+      "provider": "Suno",
+      "modality": "audio",
+      "tasks": [
+        "audio-inpaint"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "audio_url"
+        ],
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            }
+          },
+          "audio_url": {
+            "type": "string",
+            "x-ui": {
+              "widget": "upload",
+              "order": 90
+            }
+          },
+          "max_mode": {
+            "type": "boolean"
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "suno-v6-1"
+    },
+    {
+      "model": "suno/v6.1/text-to-audio",
+      "displayName": "Suno v6.1 \u00b7 Text To Audio",
+      "familyDisplayName": "Suno v6.1",
+      "provider": "Suno",
+      "modality": "audio",
+      "tasks": [
+        "text-to-audio"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt"
+        ],
+        "properties": {
+          "generate_lyrics": {
+            "type": "boolean"
+          },
+          "instrumental": {
+            "type": "boolean"
+          },
+          "lyrics": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 50
+            }
+          },
+          "max_mode": {
+            "type": "boolean"
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            }
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "suno-v6-1"
+    },
+    {
+      "model": "suno/v6.1-wild/text-to-audio",
+      "displayName": "Suno v6.1 Wild \u00b7 Text To Audio",
+      "familyDisplayName": "Suno v6.1 Wild",
+      "provider": "Suno",
+      "modality": "audio",
+      "tasks": [
+        "text-to-audio"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "prompt"
+        ],
+        "properties": {
+          "generate_lyrics": {
+            "type": "boolean"
+          },
+          "instrumental": {
+            "type": "boolean"
+          },
+          "prompt": {
+            "type": "string",
+            "x-ui": {
+              "widget": "textarea",
+              "order": 100
+            }
+          }
+        }
+      },
+      "enabled": true,
+      "familyPageSlug": "suno-v6-1-wild"
+    },
     {
       "model": "anthropic/claude-sonnet-5.5/chat",
       "displayName": "Claude Sonnet 5.5 \u00b7 Chat",

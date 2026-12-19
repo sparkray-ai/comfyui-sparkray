@@ -45,6 +45,27 @@ def fields_of(schema):
 
 
 class SnapshotMappingTest(unittest.TestCase):
+    def test_december_catalogue_endpoints_and_reference_limits(self):
+        models = load_models()
+        for family, tasks in {
+            "bytedance/seedance-2.6": [
+                "image-to-video", "reference-to-video", "text-to-video", "video-edit", "video-extend",
+            ],
+            "meta/muse-image-2": ["edit", "text-to-image"],
+            "meta/muse-video-2": [
+                "image-to-video", "reference-to-video", "text-to-video", "video-edit", "video-extend",
+            ],
+            "alibaba/wan-2.7-video": ["image-to-video", "reference-to-video", "text-to-video", "video-edit"],
+            "mistral/large-4.0": ["chat"],
+            "suno/v6.1": ["audio-cover", "audio-extend", "audio-inpaint", "text-to-audio"],
+            "suno/v6.1-wild": ["text-to-audio"],
+        }.items():
+            for task in tasks:
+                self.assertIn(f"{family}/{task}", models)
+        for family, count in [("bytedance/seedance-2.6", 30), ("meta/muse-video-2", 20)]:
+            specs = fields_of(models[f"{family}/reference-to-video"]["inputSchema"])
+            self.assertEqual(specs["reference_image_urls"].max_items, count)
+
     def test_every_media_model_maps(self):
         models = load_models()
         media = [m for m in models.values() if m.get("modality") != "text"]
@@ -80,7 +101,7 @@ class FieldMappingTest(unittest.TestCase):
         self.assertEqual(specs["reference_video_urls"].kind, "videos")
         self.assertEqual(specs["reference_audio_urls"].kind, "audios")
         self.assertFalse(specs["reference_image_urls"].required)
-        self.assertLessEqual(specs["reference_image_urls"].max_items, 16)
+        self.assertEqual(specs["reference_image_urls"].max_items, 30)
 
     def test_optional_groups_need_no_socket_even_with_min_items(self):
         # Wan 3.0 R2V: each group has minItems 1, but none is required, so images alone must work.

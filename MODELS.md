@@ -1,6 +1,6 @@
 # Models available as ComfyUI nodes
 
-170 SparkRay models, one ComfyUI node each: 88 video, 66 image and 16 audio. Text models (25) are picked inside the **SparkRay Chat** node.
+191 SparkRay models, one ComfyUI node each: 102 video, 68 image and 21 audio. Text models (26) are picked inside the **SparkRay Chat** node.
 
 The list is generated from the model catalogue bundled with this release. ComfyUI loads the live catalogue at startup once an API key is set, so models added since then appear after a restart.
 Prices are starting prices; the badge on each node shows the rate for the options you pick.
@@ -24,6 +24,10 @@ Every run is quoted before it is submitted, and that quote, not this table, is w
 | [Wan 2.6 · Image to Video](https://sparkray.ai/models/wan-2-6) | `alibaba/wan-2.6/image-to-video` | $0.09 / second | `SparkRay_alibaba_wan_2_6_image_to_video` |
 | [Wan 2.6 · Reference to Video](https://sparkray.ai/models/wan-2-6) | `alibaba/wan-2.6/reference-to-video` | $0.065 / second | `SparkRay_alibaba_wan_2_6_reference_to_video` |
 | [Wan 2.6 · Text to Video](https://sparkray.ai/models/wan-2-6) | `alibaba/wan-2.6/text-to-video` | $0.09 / second | `SparkRay_alibaba_wan_2_6_text_to_video` |
+| [Wan 2.7 Video · Image To Video](https://sparkray.ai/models/wan-2-7-video) | `alibaba/wan-2.7-video/image-to-video` |  | `SparkRay_alibaba_wan_2_7_video_image_to_video` |
+| [Wan 2.7 Video · Reference To Video](https://sparkray.ai/models/wan-2-7-video) | `alibaba/wan-2.7-video/reference-to-video` |  | `SparkRay_alibaba_wan_2_7_video_reference_to_video` |
+| [Wan 2.7 Video · Text To Video](https://sparkray.ai/models/wan-2-7-video) | `alibaba/wan-2.7-video/text-to-video` |  | `SparkRay_alibaba_wan_2_7_video_text_to_video` |
+| [Wan 2.7 Video · Video Edit](https://sparkray.ai/models/wan-2-7-video) | `alibaba/wan-2.7-video/video-edit` |  | `SparkRay_alibaba_wan_2_7_video_video_edit` |
 | [Wan 3.0 Prime · Image to Video](https://sparkray.ai/models/wan-3-0-prime) | `alibaba/wan-3.0-prime/image-to-video` | $0.0612 / second | `SparkRay_alibaba_wan_3_0_prime_image_to_video` |
 | [Wan 3.0 Prime · Reference to Video](https://sparkray.ai/models/wan-3-0-prime) | `alibaba/wan-3.0-prime/reference-to-video` | $0.0612 / second | `SparkRay_alibaba_wan_3_0_prime_reference_to_video` |
 | [Wan 3.0 Prime · Text to Video](https://sparkray.ai/models/wan-3-0-prime) | `alibaba/wan-3.0-prime/text-to-video` | $0.0612 / second | `SparkRay_alibaba_wan_3_0_prime_text_to_video` |
@@ -50,6 +54,11 @@ Every run is quoted before it is submitted, and that quote, not this table, is w
 | [Seedance 2.5 · Image to Video](https://sparkray.ai/models/seedance-2-5) | `bytedance/seedance-2.5/image-to-video` | $0.1234 / second | `SparkRay_bytedance_seedance_2_5_image_to_video` |
 | [Seedance 2.5 · Reference to Video](https://sparkray.ai/models/seedance-2-5) | `bytedance/seedance-2.5/reference-to-video` | $0.0738 / second | `SparkRay_bytedance_seedance_2_5_reference_to_video` |
 | [Seedance 2.5 · Text to Video](https://sparkray.ai/models/seedance-2-5) | `bytedance/seedance-2.5/text-to-video` | $0.1234 / second | `SparkRay_bytedance_seedance_2_5_text_to_video` |
+| [Seedance 2.6 · Image To Video](https://sparkray.ai/models/seedance-2-6) | `bytedance/seedance-2.6/image-to-video` |  | `SparkRay_bytedance_seedance_2_6_image_to_video` |
+| [Seedance 2.6 · Reference To Video](https://sparkray.ai/models/seedance-2-6) | `bytedance/seedance-2.6/reference-to-video` |  | `SparkRay_bytedance_seedance_2_6_reference_to_video` |
+| [Seedance 2.6 · Text To Video](https://sparkray.ai/models/seedance-2-6) | `bytedance/seedance-2.6/text-to-video` |  | `SparkRay_bytedance_seedance_2_6_text_to_video` |
+| [Seedance 2.6 · Video Edit](https://sparkray.ai/models/seedance-2-6) | `bytedance/seedance-2.6/video-edit` |  | `SparkRay_bytedance_seedance_2_6_video_edit` |
+| [Seedance 2.6 · Video Extend](https://sparkray.ai/models/seedance-2-6) | `bytedance/seedance-2.6/video-extend` |  | `SparkRay_bytedance_seedance_2_6_video_extend` |
 | [Kling 2.1 Master · Image to Video](https://sparkray.ai/models/kling-2-1-master) | `kling/2.1-master/image-to-video` | $0.216 / second | `SparkRay_kling_2_1_master_image_to_video` |
 | [Kling 2.1 Master · Text to Video](https://sparkray.ai/models/kling-2-1-master) | `kling/2.1-master/text-to-video` | $0.216 / second | `SparkRay_kling_2_1_master_text_to_video` |
 | [Kling 2.1 · Image to Video](https://sparkray.ai/models/kling-2-1) | `kling/2.1/image-to-video` | $0.035 / second | `SparkRay_kling_2_1_image_to_video` |
@@ -74,6 +83,11 @@ Every run is quoted before it is submitted, and that quote, not this table, is w
 | [LTX-2 19B LoRA · Text to Video](https://sparkray.ai/models/ltx-2-19b-lora) | `lightricks/ltx-2-19b-lora/text-to-video` | $0.018 / second | `SparkRay_lightricks_ltx_2_19b_lora_text_to_video` |
 | [LTX-2 19B · Image to Video](https://sparkray.ai/models/ltx-2-19b) | `lightricks/ltx-2-19b/image-to-video` | $0.0144 / second | `SparkRay_lightricks_ltx_2_19b_image_to_video` |
 | [LTX-2 19B · Text to Video](https://sparkray.ai/models/ltx-2-19b) | `lightricks/ltx-2-19b/text-to-video` | $0.0144 / second | `SparkRay_lightricks_ltx_2_19b_text_to_video` |
+| [Muse Video 2 · Image To Video](https://sparkray.ai/models/meta-muse-video-2) | `meta/muse-video-2/image-to-video` |  | `SparkRay_meta_muse_video_2_image_to_video` |
+| [Muse Video 2 · Reference To Video](https://sparkray.ai/models/meta-muse-video-2) | `meta/muse-video-2/reference-to-video` |  | `SparkRay_meta_muse_video_2_reference_to_video` |
+| [Muse Video 2 · Text To Video](https://sparkray.ai/models/meta-muse-video-2) | `meta/muse-video-2/text-to-video` |  | `SparkRay_meta_muse_video_2_text_to_video` |
+| [Muse Video 2 · Video Edit](https://sparkray.ai/models/meta-muse-video-2) | `meta/muse-video-2/video-edit` |  | `SparkRay_meta_muse_video_2_video_edit` |
+| [Muse Video 2 · Video Extend](https://sparkray.ai/models/meta-muse-video-2) | `meta/muse-video-2/video-extend` |  | `SparkRay_meta_muse_video_2_video_extend` |
 | [MiniMax H3 LoRA · Image to Video](https://sparkray.ai/models/minimax-h3-lora) | `minimax/h3-lora/image-to-video` | $0.05 / second | `SparkRay_minimax_h3_lora_image_to_video` |
 | [MiniMax H3 LoRA · Reference to Video](https://sparkray.ai/models/minimax-h3-lora) | `minimax/h3-lora/reference-to-video` | $0.06 / second | `SparkRay_minimax_h3_lora_reference_to_video` |
 | [MiniMax H3 LoRA · Text to Video](https://sparkray.ai/models/minimax-h3-lora) | `minimax/h3-lora/text-to-video` | $0.05 / second | `SparkRay_minimax_h3_lora_text_to_video` |
@@ -149,6 +163,8 @@ Every run is quoted before it is submitted, and that quote, not this table, is w
 | [Krea 2 Large · Text to Image](https://sparkray.ai/models/krea-2-large) | `krea/2-large/text-to-image` | $0.06 / image | `SparkRay_krea_2_large_text_to_image` |
 | [Krea 2 Medium Turbo · Text to Image](https://sparkray.ai/models/krea-2-medium-turbo) | `krea/2-medium-turbo/text-to-image` | $0.015 / image | `SparkRay_krea_2_medium_turbo_text_to_image` |
 | [Krea 2 Medium · Text to Image](https://sparkray.ai/models/krea-2-medium) | `krea/2-medium/text-to-image` | $0.03 / image | `SparkRay_krea_2_medium_text_to_image` |
+| [Muse Image 2 · Edit](https://sparkray.ai/models/meta-muse-image-2) | `meta/muse-image-2/edit` |  | `SparkRay_meta_muse_image_2_edit` |
+| [Muse Image 2 · Text To Image](https://sparkray.ai/models/meta-muse-image-2) | `meta/muse-image-2/text-to-image` |  | `SparkRay_meta_muse_image_2_text_to_image` |
 | [MiniMax H3 Image LoRA · Image Editing](https://sparkray.ai/models/minimax-h3-image-lora) | `minimax/h3-image-lora/edit` | $0.054 / image | `SparkRay_minimax_h3_image_lora_edit` |
 | [MiniMax H3 Image LoRA · Text to Image](https://sparkray.ai/models/minimax-h3-image-lora) | `minimax/h3-image-lora/text-to-image` | $0.042 / image | `SparkRay_minimax_h3_image_lora_text_to_image` |
 | [Neta Lumina · Text to Image](https://sparkray.ai/models/neta-lumina) | `neta-art/neta-lumina/text-to-image` | $0.012 / image | `SparkRay_neta_art_neta_lumina_text_to_image` |
@@ -188,5 +204,10 @@ Every run is quoted before it is submitted, and that quote, not this table, is w
 | [Suno v6 Mini · Text to Music](https://sparkray.ai/models/suno-v6-mini) | `suno/v6-mini/text-to-audio` | $0.072 / run | `SparkRay_suno_v6_mini_text_to_audio` |
 | [Suno v6 Wild · Text to Music](https://sparkray.ai/models/suno-v6-wild) | `suno/v6-wild/text-to-audio` | $0.072 / run | `SparkRay_suno_v6_wild_text_to_audio` |
 | [Suno v6 · Text to Music](https://sparkray.ai/models/suno-v6) | `suno/v6/text-to-audio` | $0.072 / run | `SparkRay_suno_v6_text_to_audio` |
+| [Suno v6.1 Wild · Text To Audio](https://sparkray.ai/models/suno-v6-1-wild) | `suno/v6.1-wild/text-to-audio` |  | `SparkRay_suno_v6_1_wild_text_to_audio` |
+| [Suno v6.1 · Audio Cover](https://sparkray.ai/models/suno-v6-1) | `suno/v6.1/audio-cover` |  | `SparkRay_suno_v6_1_audio_cover` |
+| [Suno v6.1 · Audio Extend](https://sparkray.ai/models/suno-v6-1) | `suno/v6.1/audio-extend` |  | `SparkRay_suno_v6_1_audio_extend` |
+| [Suno v6.1 · Audio Inpaint](https://sparkray.ai/models/suno-v6-1) | `suno/v6.1/audio-inpaint` |  | `SparkRay_suno_v6_1_audio_inpaint` |
+| [Suno v6.1 · Text To Audio](https://sparkray.ai/models/suno-v6-1) | `suno/v6.1/text-to-audio` |  | `SparkRay_suno_v6_1_text_to_audio` |
 | [Grok STT · Speech to Text](https://sparkray.ai/models/grok-stt) | `xai/grok-stt/speech-to-text` | $0.0000333334 / second | `SparkRay_xai_grok_stt_speech_to_text` |
 | [Grok TTS · Text to Speech](https://sparkray.ai/models/grok-tts) | `xai/grok-tts/text-to-speech` | $0.018 / 1k characters | `SparkRay_xai_grok_tts_text_to_speech` |
