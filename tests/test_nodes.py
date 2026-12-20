@@ -53,7 +53,8 @@ class BuildTest(unittest.TestCase):
         for fixed in ("SparkRay_LoRA", "SparkRay_TaskResult", "SparkRay_Chat", "SparkRay_PromptEnhance"):
             self.assertIn(fixed, ids)
         media = [m for m in items if m.get("modality") != "text" and "chat" not in (m.get("tasks") or [])]
-        self.assertEqual(len(ids), len([m for m in media if m.get("enabled") is not False]) + 4)
+        self.assertEqual(len(ids), len([m for m in media if m.get("enabled") is not False]) + 5)
+        self.assertIn("SparkRay_Character", ids)
         self.assertTrue(badges)
 
     def test_task_result_only_reads(self):
@@ -116,6 +117,38 @@ class NodeRunTest(unittest.IsolatedAsyncioTestCase):
 
     async def run_node(self):
         return await nodes.run_model(TRANSCRIBE, self.specs, self.plan, "12", {"prompt": "hello"})
+
+    async def test_cast_reference_reaches_the_quoted_model_input(self):
+        kai = {"id": "ent_kai", "kind": "character", "name": "Kai"}
+        self.api.replies["characters"] = [
+            (200, envelope({"items": [], "nextCursor": "two"})), (200, envelope({"items": [kai]})),
+        ]
+        self.api.replies["character"] = [(200, envelope({
+            **kai, "assets": [{"kind": "audio", "id": "voice"}, {"kind": "image", "id": "ast_1"}],
+            "voicePreviewUrl": "private",
+        }))]
+        result = await nodes.SparkRayCharacter.execute("Kai")
+        self.assertEqual(result.values[0], "sparkray://a/ast_1")
+        self.assertEqual(json.loads(result.values[1]), [result.values[0]])
+        self.assertEqual(json.loads(result.values[2]), kai)
+        self.assertEqual(self.api.calls("characters")[1]["query"]["cursor"], "two")
+        self.assertEqual(self.api.calls("characters")[0]["query"]["kind"], "character")
+        self.assertEqual(self.api.calls("character")[0]["match"]["id"], "ent_kai")
+        self.assertFalse(self.api.calls("create"))
+        self.api.replies["quote"] = [(200, quote("99999"))]
+        spec = nodes.FieldSpec("image_url", "image", required=True)
+        with self.assertRaises(spend.SpendBlocked):
+            await nodes.run_model(TRANSCRIBE, [spec], self.plan, "12", {"cast_reference": result.values[0]})
+        self.assertEqual(self.api.calls("quote")[0]["body"]["input"], {"image_url": result.values[0]})
+
+    async def test_cast_rejects_ambiguous_names_and_missing_images(self):
+        kai = {"id": "one", "kind": "character", "name": "Kai"}
+        self.api.replies["characters"] = [(200, envelope({"items": [kai, {**kai, "id": "two"}]}))]
+        with self.assertRaisesRegex(ValueError, "unique"):
+            await nodes.SparkRayCharacter.execute("Kai")
+        self.api.replies["character"] = [(200, envelope(kai))]
+        with self.assertRaisesRegex(ValueError, "0 saved images"):
+            await nodes.SparkRayCharacter.execute("one")
 
     async def test_prompt_enhancement_uses_the_offer_and_returns_the_rewrite(self):
         self.api.replies["offer"] = [(200, envelope({"available": True, "maxCostUsd": "0.007"}))]

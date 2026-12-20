@@ -81,6 +81,8 @@ ACCEPTED = (
 )
 
 ROUTES = (
+    ("GET", "/api/v1/assets/entities", "characters"),
+    ("GET", "/api/v1/assets/entities/{id}", "character"),
     ("GET", "/console/v1/catalog/prompt-enhance", "offer"),
     ("POST", "/api/v1/prompts/enhance", "enhance"),
     ("GET", "/api/v1/models", "models"),
@@ -142,6 +144,7 @@ class FakeApi:
                 {
                     "route": name,
                     "path": request.path,
+                    "query": dict(request.query),
                     "headers": dict(request.headers),
                     "body": body,
                     "raw": raw,

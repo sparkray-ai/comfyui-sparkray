@@ -24,10 +24,10 @@ Every run is quoted before it is submitted, and that quote, not this table, is w
 | [Wan 2.6 · Image to Video](https://sparkray.ai/models/wan-2-6) | `alibaba/wan-2.6/image-to-video` | $0.09 / second | `SparkRay_alibaba_wan_2_6_image_to_video` |
 | [Wan 2.6 · Reference to Video](https://sparkray.ai/models/wan-2-6) | `alibaba/wan-2.6/reference-to-video` | $0.065 / second | `SparkRay_alibaba_wan_2_6_reference_to_video` |
 | [Wan 2.6 · Text to Video](https://sparkray.ai/models/wan-2-6) | `alibaba/wan-2.6/text-to-video` | $0.09 / second | `SparkRay_alibaba_wan_2_6_text_to_video` |
-| [Wan 2.7 Video · Image To Video](https://sparkray.ai/models/wan-2-7-video) | `alibaba/wan-2.7-video/image-to-video` |  | `SparkRay_alibaba_wan_2_7_video_image_to_video` |
-| [Wan 2.7 Video · Reference To Video](https://sparkray.ai/models/wan-2-7-video) | `alibaba/wan-2.7-video/reference-to-video` |  | `SparkRay_alibaba_wan_2_7_video_reference_to_video` |
-| [Wan 2.7 Video · Text To Video](https://sparkray.ai/models/wan-2-7-video) | `alibaba/wan-2.7-video/text-to-video` |  | `SparkRay_alibaba_wan_2_7_video_text_to_video` |
-| [Wan 2.7 Video · Video Edit](https://sparkray.ai/models/wan-2-7-video) | `alibaba/wan-2.7-video/video-edit` |  | `SparkRay_alibaba_wan_2_7_video_video_edit` |
+| [Wan 2.7 Video · Image To Video](https://sparkray.ai/models/wan-2-7-video) | `alibaba/wan-2.7-video/image-to-video` | List $0.10 / second | `SparkRay_alibaba_wan_2_7_video_image_to_video` |
+| [Wan 2.7 Video · Reference To Video](https://sparkray.ai/models/wan-2-7-video) | `alibaba/wan-2.7-video/reference-to-video` | List $0.10 / second | `SparkRay_alibaba_wan_2_7_video_reference_to_video` |
+| [Wan 2.7 Video · Text To Video](https://sparkray.ai/models/wan-2-7-video) | `alibaba/wan-2.7-video/text-to-video` | List $0.10 / second | `SparkRay_alibaba_wan_2_7_video_text_to_video` |
+| [Wan 2.7 Video · Video Edit](https://sparkray.ai/models/wan-2-7-video) | `alibaba/wan-2.7-video/video-edit` | List $0.10 / second | `SparkRay_alibaba_wan_2_7_video_video_edit` |
 | [Wan 3.0 Prime · Image to Video](https://sparkray.ai/models/wan-3-0-prime) | `alibaba/wan-3.0-prime/image-to-video` | $0.0612 / second | `SparkRay_alibaba_wan_3_0_prime_image_to_video` |
 | [Wan 3.0 Prime · Reference to Video](https://sparkray.ai/models/wan-3-0-prime) | `alibaba/wan-3.0-prime/reference-to-video` | $0.0612 / second | `SparkRay_alibaba_wan_3_0_prime_reference_to_video` |
 | [Wan 3.0 Prime · Text to Video](https://sparkray.ai/models/wan-3-0-prime) | `alibaba/wan-3.0-prime/text-to-video` | $0.0612 / second | `SparkRay_alibaba_wan_3_0_prime_text_to_video` |
@@ -54,11 +54,11 @@ Every run is quoted before it is submitted, and that quote, not this table, is w
 | [Seedance 2.5 · Image to Video](https://sparkray.ai/models/seedance-2-5) | `bytedance/seedance-2.5/image-to-video` | $0.1234 / second | `SparkRay_bytedance_seedance_2_5_image_to_video` |
 | [Seedance 2.5 · Reference to Video](https://sparkray.ai/models/seedance-2-5) | `bytedance/seedance-2.5/reference-to-video` | $0.0738 / second | `SparkRay_bytedance_seedance_2_5_reference_to_video` |
 | [Seedance 2.5 · Text to Video](https://sparkray.ai/models/seedance-2-5) | `bytedance/seedance-2.5/text-to-video` | $0.1234 / second | `SparkRay_bytedance_seedance_2_5_text_to_video` |
-| [Seedance 2.6 · Image To Video](https://sparkray.ai/models/seedance-2-6) | `bytedance/seedance-2.6/image-to-video` |  | `SparkRay_bytedance_seedance_2_6_image_to_video` |
-| [Seedance 2.6 · Reference To Video](https://sparkray.ai/models/seedance-2-6) | `bytedance/seedance-2.6/reference-to-video` |  | `SparkRay_bytedance_seedance_2_6_reference_to_video` |
-| [Seedance 2.6 · Text To Video](https://sparkray.ai/models/seedance-2-6) | `bytedance/seedance-2.6/text-to-video` |  | `SparkRay_bytedance_seedance_2_6_text_to_video` |
+| [Seedance 2.6 · Image To Video](https://sparkray.ai/models/seedance-2-6) | `bytedance/seedance-2.6/image-to-video` | List $0.4882 / second | `SparkRay_bytedance_seedance_2_6_image_to_video` |
+| [Seedance 2.6 · Reference To Video](https://sparkray.ai/models/seedance-2-6) | `bytedance/seedance-2.6/reference-to-video` | List $0.4882 / second | `SparkRay_bytedance_seedance_2_6_reference_to_video` |
+| [Seedance 2.6 · Text To Video](https://sparkray.ai/models/seedance-2-6) | `bytedance/seedance-2.6/text-to-video` | List $0.4882 / second | `SparkRay_bytedance_seedance_2_6_text_to_video` |
 | [Seedance 2.6 · Video Edit](https://sparkray.ai/models/seedance-2-6) | `bytedance/seedance-2.6/video-edit` |  | `SparkRay_bytedance_seedance_2_6_video_edit` |
-| [Seedance 2.6 · Video Extend](https://sparkray.ai/models/seedance-2-6) | `bytedance/seedance-2.6/video-extend` |  | `SparkRay_bytedance_seedance_2_6_video_extend` |
+| [Seedance 2.6 · Video Extend](https://sparkray.ai/models/seedance-2-6) | `bytedance/seedance-2.6/video-extend` | List $0.4882 / second | `SparkRay_bytedance_seedance_2_6_video_extend` |
 | [Kling 2.1 Master · Image to Video](https://sparkray.ai/models/kling-2-1-master) | `kling/2.1-master/image-to-video` | $0.216 / second | `SparkRay_kling_2_1_master_image_to_video` |
 | [Kling 2.1 Master · Text to Video](https://sparkray.ai/models/kling-2-1-master) | `kling/2.1-master/text-to-video` | $0.216 / second | `SparkRay_kling_2_1_master_text_to_video` |
 | [Kling 2.1 · Image to Video](https://sparkray.ai/models/kling-2-1) | `kling/2.1/image-to-video` | $0.035 / second | `SparkRay_kling_2_1_image_to_video` |

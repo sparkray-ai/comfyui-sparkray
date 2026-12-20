@@ -77,10 +77,38 @@
           "watermark": {
             "type": "boolean"
           }
+        },
+        "x-pricing": {
+          "variantFields": [
+            "resolution"
+          ]
         }
       },
       "enabled": true,
-      "familyPageSlug": "seedance-2-6"
+      "familyPageSlug": "seedance-2-6",
+      "pricing": [
+        {
+          "variant": "720p",
+          "unit": "per_second",
+          "price": "0.4882",
+          "currency": "USD",
+          "publicList": true
+        },
+        {
+          "variant": "1080p",
+          "unit": "per_second",
+          "price": "1.2053",
+          "currency": "USD",
+          "publicList": true
+        },
+        {
+          "variant": "4k",
+          "unit": "per_second",
+          "price": "1.944",
+          "currency": "USD",
+          "publicList": true
+        }
+      ]
     },
     {
       "model": "bytedance/seedance-2.6/reference-to-video",
@@ -190,10 +218,42 @@
           "watermark": {
             "type": "boolean"
           }
+        },
+        "x-pricing": {
+          "variantFields": [
+            "resolution",
+            "with_video"
+          ],
+          "presenceFields": {
+            "with_video": "reference_video_urls"
+          }
         }
       },
       "enabled": true,
-      "familyPageSlug": "seedance-2-6"
+      "familyPageSlug": "seedance-2-6",
+      "pricing": [
+        {
+          "variant": "resolution=720p;with_video=false",
+          "unit": "per_second",
+          "price": "0.4882",
+          "currency": "USD",
+          "publicList": true
+        },
+        {
+          "variant": "resolution=1080p;with_video=false",
+          "unit": "per_second",
+          "price": "1.2053",
+          "currency": "USD",
+          "publicList": true
+        },
+        {
+          "variant": "resolution=4k;with_video=false",
+          "unit": "per_second",
+          "price": "1.944",
+          "currency": "USD",
+          "publicList": true
+        }
+      ]
     },
     {
       "model": "bytedance/seedance-2.6/text-to-video",
@@ -267,10 +327,38 @@
           "watermark": {
             "type": "boolean"
           }
+        },
+        "x-pricing": {
+          "variantFields": [
+            "resolution"
+          ]
         }
       },
       "enabled": true,
-      "familyPageSlug": "seedance-2-6"
+      "familyPageSlug": "seedance-2-6",
+      "pricing": [
+        {
+          "variant": "720p",
+          "unit": "per_second",
+          "price": "0.4882",
+          "currency": "USD",
+          "publicList": true
+        },
+        {
+          "variant": "1080p",
+          "unit": "per_second",
+          "price": "1.2053",
+          "currency": "USD",
+          "publicList": true
+        },
+        {
+          "variant": "4k",
+          "unit": "per_second",
+          "price": "1.944",
+          "currency": "USD",
+          "publicList": true
+        }
+      ]
     },
     {
       "model": "bytedance/seedance-2.6/video-edit",
@@ -415,10 +503,42 @@
           "watermark": {
             "type": "boolean"
           }
+        },
+        "x-pricing": {
+          "variantFields": [
+            "resolution",
+            "with_video"
+          ],
+          "presenceFields": {
+            "with_video": "video_url"
+          }
         }
       },
       "enabled": true,
-      "familyPageSlug": "seedance-2-6"
+      "familyPageSlug": "seedance-2-6",
+      "pricing": [
+        {
+          "variant": "resolution=720p;with_video=false",
+          "unit": "per_second",
+          "price": "0.4882",
+          "currency": "USD",
+          "publicList": true
+        },
+        {
+          "variant": "resolution=1080p;with_video=false",
+          "unit": "per_second",
+          "price": "1.2053",
+          "currency": "USD",
+          "publicList": true
+        },
+        {
+          "variant": "resolution=4k;with_video=false",
+          "unit": "per_second",
+          "price": "1.944",
+          "currency": "USD",
+          "publicList": true
+        }
+      ]
     },
     {
       "model": "meta/muse-image-2/edit",
@@ -905,10 +1025,31 @@
           "seed": {
             "type": "integer"
           }
+        },
+        "x-pricing": {
+          "variantFields": [
+            "resolution"
+          ]
         }
       },
       "enabled": true,
-      "familyPageSlug": "wan-2-7-video"
+      "familyPageSlug": "wan-2-7-video",
+      "pricing": [
+        {
+          "variant": "1080p",
+          "unit": "per_second",
+          "price": "0.15",
+          "currency": "USD",
+          "publicList": true
+        },
+        {
+          "variant": "720p",
+          "unit": "per_second",
+          "price": "0.10",
+          "currency": "USD",
+          "publicList": true
+        }
+      ]
     },
     {
       "model": "alibaba/wan-2.7-video/reference-to-video",
@@ -1006,10 +1147,31 @@
           "seed": {
             "type": "integer"
           }
+        },
+        "x-pricing": {
+          "variantFields": [
+            "resolution"
+          ]
         }
       },
       "enabled": true,
-      "familyPageSlug": "wan-2-7-video"
+      "familyPageSlug": "wan-2-7-video",
+      "pricing": [
+        {
+          "variant": "1080p",
+          "unit": "per_second",
+          "price": "0.15",
+          "currency": "USD",
+          "publicList": true
+        },
+        {
+          "variant": "720p",
+          "unit": "per_second",
+          "price": "0.10",
+          "currency": "USD",
+          "publicList": true
+        }
+      ]
     },
     {
       "model": "alibaba/wan-2.7-video/text-to-video",
@@ -1076,10 +1238,31 @@
           "seed": {
             "type": "integer"
           }
+        },
+        "x-pricing": {
+          "variantFields": [
+            "resolution"
+          ]
         }
       },
       "enabled": true,
-      "familyPageSlug": "wan-2-7-video"
+      "familyPageSlug": "wan-2-7-video",
+      "pricing": [
+        {
+          "variant": "1080p",
+          "unit": "per_second",
+          "price": "0.15",
+          "currency": "USD",
+          "publicList": true
+        },
+        {
+          "variant": "720p",
+          "unit": "per_second",
+          "price": "0.10",
+          "currency": "USD",
+          "publicList": true
+        }
+      ]
     },
     {
       "model": "alibaba/wan-2.7-video/video-edit",
@@ -1157,10 +1340,31 @@
               "order": 90
             }
           }
+        },
+        "x-pricing": {
+          "variantFields": [
+            "resolution"
+          ]
         }
       },
       "enabled": true,
-      "familyPageSlug": "wan-2-7-video"
+      "familyPageSlug": "wan-2-7-video",
+      "pricing": [
+        {
+          "variant": "1080p",
+          "unit": "per_second",
+          "price": "0.15",
+          "currency": "USD",
+          "publicList": true
+        },
+        {
+          "variant": "720p",
+          "unit": "per_second",
+          "price": "0.10",
+          "currency": "USD",
+          "publicList": true
+        }
+      ]
     },
     {
       "model": "mistral/large-4.0/chat",

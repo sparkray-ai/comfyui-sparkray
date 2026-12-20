@@ -337,3 +337,9 @@ network access, and is run by maintainers before a release.
 ## License
 
 [MIT](LICENSE)
+
+### Saved characters and reference prices
+
+In **SparkRay Character (Cast)** enter a character ID or a unique exact name. Select a saved image by its zero-based index. Connect **image reference** to the Cast input on a compatible image or video node. Leave the corresponding image socket empty. Other outputs contain the ordered stable references and character metadata as JSON. The lookup is free and requires read access to the library.
+
+**List** marks a public USD reference rate. Only published variants are shown. A live quote for your exact inputs determines whether the run fits your USD limit. Missing prices stay blank until a verified rate is available.

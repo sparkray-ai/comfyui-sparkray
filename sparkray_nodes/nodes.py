@@ -11,6 +11,7 @@ import os
 import re
 import time
 import uuid
+from dataclasses import replace
 from typing import Any
 
 from comfy_api.latest import io
@@ -405,8 +406,18 @@ async def run_model(
     async with SparkRayClient(api_key, config.get_base_url(), interrupt_check=_interrupt_check) as client:
         show("Preparing inputs...")
         payload: dict[str, Any] = {}
+        target = _cast_field(specs)
+        reference = values.get("cast_reference")
         for spec in specs:
+            if spec is target and reference:
+                if _socket_values(values.get(spec.name)):
+                    raise ValueError(f"Connect either {spec.name} or Cast, not both.")
+                uri = _cast_uri(reference)
+                payload[spec.name] = [uri] if spec.kind == "images" else uri
+                continue
             value = await _field_value(client, spec, values.get(spec.name))
+            if spec is target and spec.required and value is OMIT:
+                raise ValueError(f"Connect {spec.name} or a Cast reference.")
             if value is not OMIT:
                 payload[spec.name] = value
 
@@ -433,8 +444,27 @@ async def run_model(
         return outputs
 
 
+def _cast_field(specs: list[FieldSpec]) -> FieldSpec | None:
+    for name in ("reference_image_urls", "image_url", "image_urls", "reference_image_url"):
+        for spec in specs:
+            if spec.name == name and spec.kind in ("image", "images") and spec.min_items <= 1:
+                return spec
+    return None
+
+
+def _cast_uri(value: str) -> str:
+    if not re.fullmatch(r"sparkray://a/[a-zA-Z0-9_-]+", value):
+        raise ValueError("Connect a saved image reference from SparkRay Character.")
+    return value
+
+
 def _inputs_for(specs: list[FieldSpec]) -> list[Any]:
-    inputs = [_input_for(spec) for spec in specs]
+    target = _cast_field(specs)
+    inputs = [_input_for(replace(spec, required=False, min_items=0) if spec is target else spec) for spec in specs]
+    if target:
+        inputs.append(io.String.Input(
+            "cast_reference", optional=True, force_input=True, display_name=f"Cast instead of {target.name}",
+        ))
     if needs_rerun_seed(specs):
         inputs.append(
             io.Int.Input(
@@ -573,6 +603,66 @@ class SparkRayLoRA(io.ComfyNode):
 
 
 # -- Task result -----------------------------------------------------------
+
+
+class SparkRayCharacter(io.ComfyNode):
+    """Read Cast metadata and stable image references, without persisting preview links."""
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="SparkRay_Character", display_name="SparkRay Character (Cast)", category="SparkRay/Utils",
+            description="Enter a Cast ID or an exact character name. Connect the image reference to a Cast input.",
+            inputs=[
+                io.String.Input("character", default=""),
+                io.Int.Input("image_index", default=0, min=0, max=9999),
+            ],
+            outputs=[
+                io.String.Output("reference", display_name="image reference"),
+                io.String.Output("references", display_name="all image references (JSON)"),
+                io.String.Output("metadata", display_name="character (JSON)"),
+            ],
+        )
+
+    @classmethod
+    async def execute(cls, character: str, image_index: int = 0) -> io.NodeOutput:
+        query = character.strip()
+        if not query:
+            raise ValueError("Enter a Cast character ID or exact name.")
+        api_key, _ = config.get_api_key()
+        if not api_key:
+            raise ValueError(NO_KEY_MESSAGE)
+        async with SparkRayClient(api_key, config.get_base_url(), interrupt_check=_interrupt_check) as client:
+            cursor = ""
+            seen: set[str] = set()
+            matches = []
+            while True:
+                page = await client.characters(cursor)
+                entries = [item for item in page.get("items", []) if item.get("kind") == "character"]
+                if any(item.get("id") == query for item in entries):
+                    matches = [query]
+                    break
+                matches.extend(item["id"] for item in entries if item.get("name") == query)
+                cursor = page.get("nextCursor") or ""
+                if not cursor:
+                    break
+                if cursor in seen:
+                    raise ValueError("Could not finish reading Cast. Try again.")
+                seen.add(cursor)
+            if len(matches) != 1:
+                raise ValueError("No unique Cast match. Check the name or enter the character ID.")
+            entity = await client.character(matches[0])
+        if entity.get("kind") != "character" or entity.get("id") != matches[0]:
+            raise ValueError("The selected character is no longer available.")
+        refs = []
+        for asset in entity.get("assets", []):
+            if asset.get("kind") == "image" and asset.get("id"):
+                refs.append(_cast_uri("sparkray://a/" + asset["id"]))
+        if not 0 <= image_index < len(refs):
+            raise ValueError(f"Choose an available image. This character has {len(refs)} saved images.")
+        fields = ("id", "name", "kind", "description", "note", "coverAssetId", "likenessConsentAt")
+        metadata = {key: entity[key] for key in fields if key in entity}
+        return io.NodeOutput(refs[image_index], json.dumps(refs), json.dumps(metadata, ensure_ascii=False))
 
 
 class SparkRayPromptEnhance(io.ComfyNode):
@@ -840,7 +930,7 @@ def _badge_labels(specs: list[FieldSpec], badge: dict[str, Any]) -> dict[str, di
 
 def build_all(items: list[dict[str, Any]]) -> tuple[list[type[io.ComfyNode]], dict[str, Any]]:
     """Node classes for the catalogue, plus the price badge table keyed by node type."""
-    nodes: list[type[io.ComfyNode]] = [SparkRayLoRA, SparkRayTaskResult, SparkRayPromptEnhance]
+    nodes: list[type[io.ComfyNode]] = [SparkRayLoRA, SparkRayTaskResult, SparkRayPromptEnhance, SparkRayCharacter]
     badges: dict[str, Any] = {}
     seen: set[str] = set()
     chat_models: list[dict[str, Any]] = []

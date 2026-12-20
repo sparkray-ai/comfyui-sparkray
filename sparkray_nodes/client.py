@@ -479,6 +479,19 @@ class SparkRayClient:
         """``{balance, available, held, currency}`` as decimal USD strings."""
         return await self.request("GET", "/api/v1/chat/credit", permission="read_balance")
 
+    async def characters(self, cursor: str = "") -> dict[str, Any]:
+        params = {"kind": "character", "limit": "100"}
+        if cursor:
+            params["cursor"] = cursor
+        return await self.request(
+            "GET", "/api/v1/assets/entities?" + urllib.parse.urlencode(params), permission="read_assets"
+        )
+
+    async def character(self, entity_id: str) -> dict[str, Any]:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", entity_id):
+            raise ValueError("Enter a valid Cast character ID.")
+        return await self.request("GET", "/api/v1/assets/entities/" + entity_id, permission="read_assets")
+
     async def prompt_enhance_offer(self) -> dict[str, Any]:
         offer = await self.request("GET", "/console/v1/catalog/prompt-enhance", authenticated=False)
         return offer if isinstance(offer, dict) and offer.get("available") is True else {}

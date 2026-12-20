@@ -99,6 +99,7 @@ def badge_for(model: dict[str, Any]) -> dict[str, Any] | None:
         "table": table,
         "from": format(lowest.normalize(), "f"),
         "approximate": x_pricing.get("billingMode") == "formula",
+        "publicList": bool(pricing[0].get("publicList")),
     }
 
 
@@ -145,6 +146,8 @@ def describe_price(badge: dict[str, Any] | None) -> str:
     if not badge:
         return ""
     prefix = "about " if badge.get("approximate") else ""
+    if badge.get("publicList"):
+        return f"Public list price from {format_usd(badge['from'])} per {badge['unit']}. Check the live quote."
     if len(badge.get("table") or {}) > 1:
         return f"From {prefix}{format_usd(badge['from'])} per {badge['unit']}."
     return f"{prefix.capitalize()}{format_usd(badge['from'])} per {badge['unit']}.".strip()

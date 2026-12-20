@@ -8,6 +8,15 @@ SNAPSHOT = Path(__file__).resolve().parent.parent / "data" / "catalog-snapshot.j
 
 
 class VariantKeyTest(unittest.TestCase):
+    def test_public_list_prices_keep_their_variant_and_unit(self):
+        items = {item["model"]: item for item in json.loads(SNAPSHOT.read_text())["items"]}
+        badge = badge_for(items["bytedance/seedance-2.6/reference-to-video"])
+        self.assertTrue(badge["publicList"])
+        self.assertEqual(badge["unit"], "second")
+        self.assertEqual(badge["table"]["resolution=720p;with_video=false"], "0.4882")
+        self.assertNotIn("resolution=720p;with_video=true", badge["table"])
+        self.assertEqual(badge_for(items["alibaba/wan-2.7-video/video-edit"])["table"]["1080p"], "0.15")
+
     def test_every_published_variant_round_trips(self):
         """Rebuilding each published variant key from its own values must give the same key.
 

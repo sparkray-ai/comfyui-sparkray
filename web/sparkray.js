@@ -176,6 +176,7 @@ function priceText(node) {
   if (!spec) return "";
   const unit = UNIT_SHORT[spec.unit] ?? spec.unit;
   const price = formatUsd(spec.table?.[variantKey(spec, node)]);
+  if (spec.publicList) return price ? `List ${price}/${unit}` : "Quote required";
   if (price) return `${spec.approximate ? "~" : ""}${price}/${unit}`;
   const from = formatUsd(spec.from);
   return from ? `from ${from}/${unit}` : "";

@@ -116,6 +116,8 @@ def models_md(items: list[dict]) -> str:
         for model in sorted(subset, key=lambda m: (provider_name(m), str(m.get("displayName")))):
             badge = badge_for(model)
             price = f"{format_usd(badge['from'])} / {badge['unit']}" if badge else ""
+            if badge and badge.get("publicList"):
+                price = "List " + price
             name = str(model.get("displayName") or model["model"]).replace("|", "/")
             out.append(
                 f"| [{name}]({model_page(model)}) | `{model['model']}` | {price} | `{node_id_for(model['model'])}` |"
