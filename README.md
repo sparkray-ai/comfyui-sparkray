@@ -4,7 +4,7 @@
 
 **Seedance, Kling, Wan, MiniMax H3, Suno, GPT Image, Nano Banana and more AI models as ComfyUI nodes. No GPU, no model downloads.**
 
-[Get an API key](https://sparkray.ai/console/keys) · [Setup guide](https://sparkray.ai/docs/comfyui) · [All models](https://sparkray.ai/models) · [Status](https://status.sparkray.ai)
+[Get an API key](https://sparkray.ai/console/keys) · [Setup guide](https://sparkray.ai/comfyui) · [All models](https://sparkray.ai/models) · [Status](https://status.sparkray.ai)
 
 [![Tests](https://github.com/sparkray-ai/comfyui-sparkray/actions/workflows/tests.yml/badge.svg)](https://github.com/sparkray-ai/comfyui-sparkray/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
