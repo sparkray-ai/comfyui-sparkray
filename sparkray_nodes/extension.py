@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from comfy_api.latest import ComfyExtension, io
@@ -12,20 +11,15 @@ from .nodes import build_all
 
 log = logging.getLogger("sparkray")
 
-# Startup must not hang on a slow network: past this, the saved copy of the catalogue is used.
-STARTUP_FETCH_SECONDS = 25
-
 
 class SparkRayExtension(ComfyExtension):
     async def on_load(self) -> None:
         routes.register()
 
     async def get_node_list(self) -> list[type[io.ComfyNode]]:
-        try:
-            items, source, fetched_at = await asyncio.wait_for(catalog.load(), STARTUP_FETCH_SECONDS)
-        except asyncio.TimeoutError:
-            log.warning("SparkRay: the model list took too long to load; using the saved copy")
-            items, source, fetched_at = await catalog.load(allow_live=False)
+        # Startup reads only local cache/snapshot so ComfyUI never blocks on network I/O;
+        # stale or missing caches refresh lazily in the background via singleflight.
+        items, source, fetched_at = await catalog.load()
         nodes, badges = build_all(items)
         routes.STATE.update(
             source=source,

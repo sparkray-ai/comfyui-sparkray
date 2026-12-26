@@ -13,13 +13,21 @@ The API speaks two dialects and both are parsed into one error type:
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import email.utils
 import json
+import math
 import mimetypes
+import os
 import random
 import re
+import tempfile
+import time
 import urllib.parse
+import weakref
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import aiohttp
@@ -33,19 +41,34 @@ DOWNLOAD_TIMEOUT_SECONDS = 900.0
 CHAT_TIMEOUT_SECONDS = 600.0
 MAX_JSON_BYTES = 32 * 1024 * 1024
 MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024
+DOWNLOAD_CHUNK_BYTES = 256 * 1024
 
-# Retry policy: bounded, exponential backoff with jitter, Retry-After honoured when present.
+# Shared aiohttp session pool bounds (one keep-alive session per running event loop).
+SHARED_CONNECTOR_LIMIT = 32
+SHARED_CONNECTOR_LIMIT_PER_HOST = 16
+SHARED_DNS_TTL_SECONDS = 300
+SHARED_KEEPALIVE_TIMEOUT_SECONDS = 60.0
+
+# Retry policy: bounded, exponential backoff with jitter, Retry-After honoured with positive jitter.
 RETRYABLE_HTTP = frozenset({429, 500, 502, 503, 504})
 MAX_RETRIES = 2
 BACKOFF_BASE_SECONDS = 0.5
 BACKOFF_CAP_SECONDS = 8.0
-# A Retry-After longer than this is surfaced as an error instead of slept through.
+# A Retry-After longer than this is surfaced as an error instead of slept through on non-wait calls.
 MAX_RETRY_AFTER_SECONDS = 60.0
+# Hard ceiling on parsed Retry-After values to prevent float/int overflow on malformed headers.
+MAX_PARSED_RETRY_AFTER_SECONDS = 86_400.0
 
-# Polling: start at 2 s, back off to 5 s. Without a caller timeout, wait until the task's own
-# deadline plus a grace period.
+# Polling: start snappy (<= 5 s for the first 15 s), progressively back off up to 20 s with jitter.
 POLL_START_SECONDS = 2.0
-POLL_MAX_SECONDS = 5.0
+POLL_FAST_WINDOW_SECONDS = 15.0
+POLL_FAST_CAP_SECONDS = 5.0
+POLL_MID_WINDOW_SECONDS = 60.0
+POLL_MID_CAP_SECONDS = 12.0
+POLL_MAX_SECONDS = 20.0
+POLL_FACTOR = 1.5
+POLL_ERROR_CAP_SECONDS = 30.0
+POLL_HINT_MAX_SECONDS = 120.0
 WAIT_GRACE_SECONDS = 60.0
 DEFAULT_DEADLINE_SECONDS = 20 * 60
 
@@ -240,29 +263,105 @@ class SparkRayTaskFailed(RuntimeError):
         super().__init__(f"{code}: {message}.{billing} (task {self.task_id})")
 
 
-def _parse_retry_after(value: str | None) -> float | None:
+def _parse_retry_after(value: str | None, *, now: float | None = None) -> float | None:
+    """Parse Retry-After as either delta-seconds or an RFC 9110 HTTP-date, clamped safely."""
     if not value:
         return None
-    try:
-        return max(0.0, float(value))
-    except ValueError:
+    text = value.strip()
+    if not text:
         return None
+    if re.fullmatch(r"\d+(?:\.\d+)?", text):
+        seconds = float(text)
+        if not math.isfinite(seconds):
+            return MAX_PARSED_RETRY_AFTER_SECONDS
+        return min(max(0.0, seconds), MAX_PARSED_RETRY_AFTER_SECONDS)
+    try:
+        parsed = email.utils.parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if parsed is None:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    current = time.time() if now is None else now
+    return min(max(0.0, parsed.timestamp() - current), MAX_PARSED_RETRY_AFTER_SECONDS)
+
+
+def _retry_after_delay(retry_after: float) -> float:
+    """Apply positive jitter (+0..20%) to Retry-After so clients never retry early or in lockstep."""
+    clamped = (
+        min(max(0.0, retry_after), MAX_PARSED_RETRY_AFTER_SECONDS)
+        if math.isfinite(retry_after)
+        else MAX_PARSED_RETRY_AFTER_SECONDS
+    )
+    if clamped <= 0:
+        return 0.0
+    return clamped * (1.0 + random.random() * 0.2)
 
 
 def _retry_delay(attempt: int, retry_after: float | None) -> float:
     exponential = min(BACKOFF_BASE_SECONDS * (2**attempt), BACKOFF_CAP_SECONDS) * (0.8 + random.random() * 0.4)
-    return max(exponential, retry_after or 0.0)
+    if retry_after is not None:
+        return max(exponential, _retry_after_delay(retry_after))
+    return exponential
+
+
+def _parse_poll_after_seconds(headers: Mapping[str, str]) -> float | None:
+    """Parse X-SparkRay-Poll-After-Ms into seconds, clamped safely before scaling."""
+    raw: str | None = None
+    for key, val in headers.items():
+        if key.lower() == "x-sparkray-poll-after-ms":
+            raw = val
+            break
+    if not raw:
+        return None
+    text = str(raw).strip()
+    if not re.fullmatch(r"\d+(?:\.\d+)?", text):
+        return None
+    ms = float(text)
+    if not math.isfinite(ms):
+        return POLL_HINT_MAX_SECONDS
+    if ms <= 0:
+        return None
+    return min(ms / 1000.0, POLL_HINT_MAX_SECONDS)
+
+
+def _poll_delay(
+    attempt: int,
+    elapsed: float,
+    *,
+    poll_interval: float | None = None,
+    max_poll_interval: float | None = None,
+) -> float:
+    """Compute the next poll sleep with +/-25% jitter applied after capping.
+
+    Keeps the first 15 s snappy (<= 5 s) before stepping up to 12 s (15-60 s) and 20 s (60 s+),
+    while strictly honouring caller-supplied custom intervals.
+    """
+    if poll_interval is not None and poll_interval > 0:
+        initial = poll_interval
+        cap = max(initial, max_poll_interval) if (max_poll_interval is not None and max_poll_interval > 0) else initial
+    else:
+        initial = POLL_START_SECONDS
+        if max_poll_interval is not None and max_poll_interval > 0:
+            cap = max_poll_interval
+        elif elapsed < POLL_FAST_WINDOW_SECONDS:
+            cap = min(POLL_FAST_CAP_SECONDS, POLL_MAX_SECONDS)
+        elif elapsed < POLL_MID_WINDOW_SECONDS:
+            cap = min(POLL_MID_CAP_SECONDS, POLL_MAX_SECONDS)
+        else:
+            cap = POLL_MAX_SECONDS
+    base = min(initial * (POLL_FACTOR**attempt), cap)
+    return base * (0.75 + random.random() * 0.5)
 
 
 async def _read_capped(response: aiohttp.ClientResponse, limit: int) -> bytes:
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in response.content.iter_chunked(256 * 1024):
-        total += len(chunk)
-        if total > limit:
+    buf = bytearray()
+    async for chunk in response.content.iter_chunked(DOWNLOAD_CHUNK_BYTES):
+        if len(buf) + len(chunk) > limit:
             raise SparkRayApiError(f"the response was larger than the local limit of {limit} bytes")
-        chunks.append(chunk)
-    return b"".join(chunks)
+        buf.extend(chunk)
+    return bytes(buf)
 
 
 async def interruptible_sleep(seconds: float, check: InterruptCheck | None) -> None:
@@ -343,6 +442,55 @@ def default_wait_seconds(task: Mapping[str, Any] | None) -> float:
     return max(remaining, 0.0) + WAIT_GRACE_SECONDS
 
 
+_shared_sessions: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, aiohttp.ClientSession] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def get_shared_session() -> aiohttp.ClientSession:
+    """Return the loop-bound shared aiohttp ClientSession with a bounded keep-alive pool."""
+    loop = asyncio.get_running_loop()
+    session = _shared_sessions.get(loop)
+    if session is None or session.closed:
+        connector = aiohttp.TCPConnector(
+            limit=SHARED_CONNECTOR_LIMIT,
+            limit_per_host=SHARED_CONNECTOR_LIMIT_PER_HOST,
+            ttl_dns_cache=SHARED_DNS_TTL_SECONDS,
+            keepalive_timeout=SHARED_KEEPALIVE_TIMEOUT_SECONDS,
+        )
+        # trust_env makes HTTPS_PROXY and friends work, which is how most people behind a
+        # corporate or regional proxy reach the API at all. DummyCookieJar isolates requests.
+        session = aiohttp.ClientSession(
+            connector=connector,
+            trust_env=True,
+            cookie_jar=aiohttp.DummyCookieJar(),
+            headers={"User-Agent": USER_AGENT},
+        )
+        _shared_sessions[loop] = session
+    return session
+
+
+async def close_shared_session(loop: asyncio.AbstractEventLoop | None = None) -> None:
+    """Close and remove the shared session bound to ``loop`` (or the current running loop)."""
+    if loop is None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+    session = _shared_sessions.pop(loop, None)
+    if session is not None and not session.closed:
+        await session.close()
+
+
+async def close_all_shared_sessions() -> None:
+    """Close every open loop-bound shared session."""
+    sessions = list(_shared_sessions.values())
+    _shared_sessions.clear()
+    for session in sessions:
+        if not session.closed:
+            await session.close()
+
+
 class SparkRayClient:
     def __init__(
         self,
@@ -350,11 +498,15 @@ class SparkRayClient:
         base_url: str,
         *,
         interrupt_check: InterruptCheck | None = None,
+        session: aiohttp.ClientSession | None = None,
+        shared_session: bool = True,
     ) -> None:
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
         self.interrupt_check = interrupt_check
-        self._session: aiohttp.ClientSession | None = None
+        self._session: aiohttp.ClientSession | None = session
+        self._shared_session = shared_session and session is None
+        self._owns_session = session is None and not shared_session
 
     async def __aenter__(self) -> SparkRayClient:
         return self
@@ -363,15 +515,28 @@ class SparkRayClient:
         await self.close()
 
     async def close(self) -> None:
-        if self._session is not None and not self._session.closed:
+        if self._owns_session and self._session is not None and not self._session.closed:
             await self._session.close()
-        self._session = None
+        if self._owns_session:
+            self._session = None
 
     def _session_or_new(self) -> aiohttp.ClientSession:
+        if self._shared_session:
+            return get_shared_session()
         if self._session is None or self._session.closed:
-            # trust_env makes HTTPS_PROXY and friends work, which is how most people behind a
-            # corporate or regional proxy reach the API at all.
-            self._session = aiohttp.ClientSession(trust_env=True, headers={"User-Agent": USER_AGENT})
+            self._owns_session = True
+            connector = aiohttp.TCPConnector(
+                limit=SHARED_CONNECTOR_LIMIT,
+                limit_per_host=SHARED_CONNECTOR_LIMIT_PER_HOST,
+                ttl_dns_cache=SHARED_DNS_TTL_SECONDS,
+                keepalive_timeout=SHARED_KEEPALIVE_TIMEOUT_SECONDS,
+            )
+            self._session = aiohttp.ClientSession(
+                connector=connector,
+                trust_env=True,
+                cookie_jar=aiohttp.DummyCookieJar(),
+                headers={"User-Agent": USER_AGENT},
+            )
         return self._session
 
     def _auth_headers(self) -> dict[str, str]:
@@ -402,6 +567,35 @@ class SparkRayClient:
         ``retry`` allows resending on 429 / 5xx answers, ``retry_network`` on network errors and
         timeouts (where it is unknown whether the server acted on the request).
         """
+        data, _ = await self._call_with_headers(
+            method,
+            path,
+            body=body,
+            headers=headers,
+            timeout=timeout,
+            retry=retry,
+            retry_network=retry_network,
+            authenticated=authenticated,
+            envelope=envelope,
+            permission=permission,
+        )
+        return data
+
+    async def _call_with_headers(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: Mapping[str, Any] | None = None,
+        headers: Mapping[str, str] | None = None,
+        timeout: float = REQUEST_TIMEOUT_SECONDS,
+        retry: bool = True,
+        retry_network: bool = True,
+        authenticated: bool = True,
+        envelope: bool = True,
+        permission: str = "",
+    ) -> tuple[Any, dict[str, str]]:
+        """Send one request under the retry policy; return ``(data, response_headers)``."""
         session = self._session_or_new()
         request_headers = dict(self._auth_headers() if authenticated else {"Accept": "application/json"})
         request_headers.update(headers or {})
@@ -410,9 +604,10 @@ class SparkRayClient:
             payload = json.dumps(body, separators=(",", ":")).encode()
             request_headers["Content-Type"] = "application/json"
 
-        for attempt in range(MAX_RETRIES + 1):
+        max_attempts = MAX_RETRIES + 1 if retry else 1
+        for attempt in range(max_attempts):
             self._check_interrupt()
-            last = attempt >= MAX_RETRIES
+            last = attempt >= max_attempts - 1
             try:
                 async with session.request(
                     method,
@@ -444,10 +639,10 @@ class SparkRayClient:
                 if not envelope:
                     if not isinstance(parsed, dict):
                         raise SparkRayApiError(f"SparkRay answered HTTP {status} without a JSON object", status=status)
-                    return parsed
+                    return parsed, response_headers
                 if "data" not in parsed:
                     raise SparkRayApiError("SparkRay answered without data", status=status)
-                return parsed["data"]
+                return parsed["data"], response_headers
 
             error = _error_from(status, parsed, response_headers, permission=permission)
             if retry and not last and error.transient and error.status != 0:
@@ -558,36 +753,56 @@ class SparkRayClient:
         task.setdefault("taskId", task.get("id"))
         return task
 
-    async def get_task(self, task_id: str) -> dict[str, Any]:
+    async def get_task(self, task_id: str, *, retry: bool = True) -> dict[str, Any]:
         """``GET /v1/tasks/{id}``. A key only sees the tasks it created; another key's ID is a 404."""
         quoted = urllib.parse.quote(task_id, safe="")
-        return await self._call("GET", f"/v1/tasks/{quoted}", envelope=False, permission="read_tasks")
+        return await self._call("GET", f"/v1/tasks/{quoted}", envelope=False, permission="read_tasks", retry=retry)
+
+    async def _poll_task(self, task_id: str) -> tuple[dict[str, Any], dict[str, str]]:
+        """Single non-retrying poll call used by ``wait_for_task`` so wait never amplifies retries."""
+        quoted = urllib.parse.quote(task_id, safe="")
+        return await self._call_with_headers(
+            "GET",
+            f"/v1/tasks/{quoted}",
+            envelope=False,
+            permission="read_tasks",
+            retry=False,
+        )
 
     async def wait_for_task(
         self,
         task_id: str,
         *,
         timeout_seconds: float | None = None,
+        poll_interval: float | None = None,
+        max_poll_interval: float | None = None,
         on_poll: Callable[[dict[str, Any], float], Awaitable[None] | None] | None = None,
     ) -> dict[str, Any]:
         """Poll until the task is terminal and no output file is still pending.
 
-        A ``review_pending`` task is being verified: it exists, so polling simply continues. On
-        timeout SparkRayWaitTimeout carries the task ID; the task keeps running and is never resent.
+        Inner ``get_task`` retries are disabled during waiting; transient errors back off with
+        jitter and strictly honour ``Retry-After`` (with positive jitter). Non-terminal responses
+        honour ``X-SparkRay-Poll-After-Ms`` hints when present, otherwise follow a snappy-then-
+        progressive curve up to 20 s (or the caller's custom ``poll_interval`` / ``max_poll_interval``).
         """
         loop = asyncio.get_running_loop()
         started = loop.time()
         budget = timeout_seconds
-        interval = POLL_START_SECONDS
+        attempt = 0
+        consecutive_errors = 0
         while True:
+            resp_headers: dict[str, str] = {}
+            poll_error: SparkRayApiError | None = None
             try:
-                task: dict[str, Any] | None = await self.get_task(task_id)
+                task, resp_headers = await self._poll_task(task_id)
             except SparkRayApiError as error:
                 if not error.transient:
                     raise
                 task = None  # one failed poll is not a failed task
+                poll_error = error
             elapsed = loop.time() - started
             if task is not None:
+                consecutive_errors = 0
                 if budget is None:
                     budget = default_wait_seconds(task)
                 if on_poll is not None:
@@ -599,11 +814,43 @@ class SparkRayClient:
                     return task
                 if state not in TERMINAL_STATES and state not in ACTIVE_STATES:
                     raise SparkRayApiError(f"SparkRay reported an unknown state {state!r} for task {task_id}")
+                custom_poll = (poll_interval is not None and poll_interval > 0) or (
+                    max_poll_interval is not None and max_poll_interval > 0
+                )
+                hint = None if custom_poll else _parse_poll_after_seconds(resp_headers)
+                if hint is not None:
+                    # Apply positive jitter (+0..15%) so clients do not synchronize on hints.
+                    delay = hint * (1.0 + random.random() * 0.15)
+                else:
+                    delay = _poll_delay(
+                        attempt,
+                        elapsed,
+                        poll_interval=poll_interval,
+                        max_poll_interval=max_poll_interval,
+                    )
+                attempt += 1
+            else:
+                consecutive_errors += 1
+                base_poll = _poll_delay(
+                    attempt,
+                    elapsed,
+                    poll_interval=poll_interval,
+                    max_poll_interval=max_poll_interval,
+                )
+                err_initial = poll_interval if (poll_interval is not None and poll_interval > 0) else POLL_START_SECONDS
+                err_base = min(POLL_ERROR_CAP_SECONDS, err_initial * (2 ** (consecutive_errors - 1)))
+                err_delay = err_base * (0.75 + random.random() * 0.5)
+                retry_after_delay = (
+                    _retry_after_delay(poll_error.retry_after)
+                    if (poll_error is not None and poll_error.retry_after is not None)
+                    else 0.0
+                )
+                delay = max(base_poll, err_delay, retry_after_delay)
+
             limit = budget if budget is not None else DEFAULT_DEADLINE_SECONDS + WAIT_GRACE_SECONDS
-            if elapsed + interval > limit:
+            if elapsed + delay > limit:
                 raise SparkRayWaitTimeout(task_id, elapsed)
-            await interruptible_sleep(interval, self.interrupt_check)
-            interval = min(interval * 1.5, POLL_MAX_SECONDS)
+            await interruptible_sleep(delay, self.interrupt_check)
 
     # -- Files ------------------------------------------------------------
 
@@ -699,6 +946,7 @@ class SparkRayClient:
         failure = ""
         for attempt in range(MAX_RETRIES + 1):
             self._check_interrupt()
+            retry_after: float | None = None
             try:
                 async with session.get(url, timeout=aiohttp.ClientTimeout(total=DOWNLOAD_TIMEOUT_SECONDS)) as response:
                     if 200 <= response.status < 300:
@@ -708,11 +956,98 @@ class SparkRayClient:
                         raise SparkRayApiError(
                             f"downloading a result file failed with HTTP {response.status}", status=response.status
                         )
+                    retry_after = _parse_retry_after(response.headers.get("Retry-After"))
                     failure = f"HTTP {response.status}"
             except (aiohttp.ClientError, asyncio.TimeoutError) as error:
                 failure = type(error).__name__
             if attempt < MAX_RETRIES:
-                await interruptible_sleep(_retry_delay(attempt, None), self.interrupt_check)
+                if retry_after is not None and retry_after > MAX_RETRY_AFTER_SECONDS:
+                    break
+                await interruptible_sleep(_retry_delay(attempt, retry_after), self.interrupt_check)
+        raise SparkRayApiError(f"downloading a result file failed ({failure})")
+
+    async def download_to_file(
+        self,
+        url: str,
+        dest: str | os.PathLike[str] | None = None,
+        *,
+        max_bytes: int = MAX_DOWNLOAD_BYTES,
+        suffix: str = "",
+        directory: str | os.PathLike[str] | None = None,
+    ) -> tuple[Path, str]:
+        """Stream an output file in bounded chunks directly to disk without buffering it in RAM.
+
+        Returns ``(path, content_type)``. When ``dest`` is omitted, a temporary file is created in
+        ``directory`` (or the system temp dir). Partial files are removed on failure or retry.
+        Errors never include the signed URL.
+        """
+        session = self._session_or_new()
+        failure = ""
+        target_dir = Path(directory) if directory is not None else (Path(dest).parent if dest is not None else None)
+        if target_dir is not None:
+            await asyncio.to_thread(target_dir.mkdir, parents=True, exist_ok=True)
+
+        for attempt in range(MAX_RETRIES + 1):
+            self._check_interrupt()
+            retry_after: float | None = None
+            temp_path: Path | None = None
+            handle = None
+            try:
+                async with session.get(url, timeout=aiohttp.ClientTimeout(total=DOWNLOAD_TIMEOUT_SECONDS)) as response:
+                    if not 200 <= response.status < 300:
+                        if response.status not in RETRYABLE_HTTP:
+                            raise SparkRayApiError(
+                                f"downloading a result file failed with HTTP {response.status}",
+                                status=response.status,
+                            )
+                        retry_after = _parse_retry_after(response.headers.get("Retry-After"))
+                        failure = f"HTTP {response.status}"
+                    else:
+                        content_type = response.headers.get("Content-Type", "").split(";")[0].strip()
+                        fd, raw_path = tempfile.mkstemp(
+                            prefix="sparkray-dl-",
+                            suffix=suffix,
+                            dir=os.fspath(target_dir) if target_dir is not None else None,
+                        )
+                        temp_path = Path(raw_path)
+                        handle = os.fdopen(fd, "wb")
+                        total = 0
+                        async for chunk in response.content.iter_chunked(DOWNLOAD_CHUNK_BYTES):
+                            self._check_interrupt()
+                            total += len(chunk)
+                            if total > max_bytes:
+                                raise SparkRayApiError(
+                                    f"the response was larger than the local limit of {max_bytes} bytes"
+                                )
+                            await asyncio.to_thread(handle.write, chunk)
+                        await asyncio.to_thread(handle.close)
+                        handle = None
+                        if dest is not None:
+                            final_path = Path(dest)
+                            await asyncio.to_thread(os.replace, temp_path, final_path)
+                            return final_path, content_type
+                        return temp_path, content_type
+            except (aiohttp.ClientError, asyncio.TimeoutError) as error:
+                failure = type(error).__name__
+            except BaseException:
+                if handle is not None:
+                    with contextlib.suppress(OSError):
+                        handle.close()
+                if temp_path is not None:
+                    with contextlib.suppress(OSError):
+                        temp_path.unlink()
+                raise
+            finally:
+                if handle is not None:
+                    with contextlib.suppress(OSError):
+                        handle.close()
+            if temp_path is not None:
+                with contextlib.suppress(OSError):
+                    temp_path.unlink()
+            if attempt < MAX_RETRIES:
+                if retry_after is not None and retry_after > MAX_RETRY_AFTER_SECONDS:
+                    break
+                await interruptible_sleep(_retry_delay(attempt, retry_after), self.interrupt_check)
         raise SparkRayApiError(f"downloading a result file failed ({failure})")
 
     async def download(self, url: str, *, max_bytes: int = MAX_DOWNLOAD_BYTES) -> bytes:

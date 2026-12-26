@@ -6,13 +6,14 @@ route reports where a key came from and its last four characters, nothing more.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
 from aiohttp import web
 
 from . import VERSION, catalog, config
-from .client import SparkRayApiError, SparkRayClient
+from .client import SparkRayApiError, SparkRayClient, close_shared_session
 
 log = logging.getLogger("sparkray")
 
@@ -44,13 +45,13 @@ def _status_payload() -> dict[str, Any]:
     }
 
 
-async def _refresh_catalog(api_key: str) -> dict[str, Any]:
-    """Fetch the live list now so the next start has it; report whether a restart adds nodes."""
+async def _refresh_catalog(api_key: str, *, force: bool = False) -> dict[str, Any]:
+    """Fetch the live list (deduplicated via singleflight + TTL cache) so the next start has it."""
     try:
-        items = await catalog.fetch_live(api_key)
+        items = await catalog.fetch_live(api_key, force=force)
     except Exception as error:
         return {"refreshed": False, "message": str(error)}
-    catalog.write_cache(items)
+    await asyncio.to_thread(catalog.write_cache, items)
     live = {item["model"] for item in items}
     added = sorted(live - STATE["models"])
     return {
@@ -184,5 +185,13 @@ def register() -> None:
         except SparkRayApiError as error:
             return web.json_response({"ok": False, "message": str(error)}, status=502)
         return web.json_response({"ok": True, **{k: data.get(k) for k in BALANCE_FIELDS}})
+
+    app = getattr(PromptServer.instance, "app", None)
+    if app is not None and hasattr(app, "on_shutdown"):
+        async def _on_shutdown(_app: Any) -> None:
+            catalog.cancel_background_tasks()
+            await close_shared_session()
+
+        app.on_shutdown.append(_on_shutdown)
 
     _registered = True

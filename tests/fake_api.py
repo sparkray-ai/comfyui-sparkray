@@ -84,6 +84,7 @@ ROUTES = (
     ("GET", "/api/v1/assets/entities", "characters"),
     ("GET", "/api/v1/assets/entities/{id}", "character"),
     ("GET", "/console/v1/catalog/prompt-enhance", "offer"),
+    ("GET", "/console/v1/catalog/models", "public-catalog"),
     ("POST", "/api/v1/prompts/enhance", "enhance"),
     ("GET", "/api/v1/models", "models"),
     ("POST", "/api/v1/jobs/quote", "quote"),
@@ -122,6 +123,9 @@ class FakeApi:
         return self.base
 
     async def stop(self) -> None:
+        from sparkray_nodes.client import close_shared_session
+
+        await close_shared_session()
         if self.server is not None:
             await self.server.close()
         for name, value in self._proxy_env.items():

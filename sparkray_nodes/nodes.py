@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
 import mimetypes
 import os
 import re
+import tempfile
 import time
 import uuid
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from comfy_api.latest import io
@@ -54,11 +57,15 @@ NO_KEY_MESSAGE = (
     "the workflow again."
 )
 UPLOAD_CACHE_SECONDS = 12 * 3600
+UPLOAD_CACHE_MAX_SIZE = 512
+UPLOAD_CONCURRENCY = 4
+MAX_INPUT_FILE_BYTES = 512 * 1024 * 1024
+VIDEO_TEMP_TTL_SECONDS = 6 * 3600
 # Fast, inexpensive and able to read images; the first one still in the catalogue is preselected.
 CHAT_DEFAULTS = ("google/gemini-3.7-flash/chat", "google/gemini-3-flash-preview/chat", "deepseek/v4.1-flash/chat")
 
-# sha256 of the bytes, per account -> (sparkray:// URI, uploaded at). Uploaded files are kept for a
-# day, so re-running a workflow with a different prompt does not send the same picture again.
+# sha256 of the bytes, per credential scope -> (sparkray:// URI, uploaded at). Uploaded files are
+# kept for a day, so re-running a workflow with a different prompt does not send the same picture again.
 _upload_cache: dict[tuple[str, str], tuple[str, float]] = {}
 
 
@@ -80,14 +87,70 @@ def _show(node_id: str | None, text: str) -> None:
 
 
 async def _upload(client: SparkRayClient, data: bytes, content_type: str) -> str:
-    account = hashlib.sha256(client.api_key.encode()).hexdigest()[:16]
+    account = hashlib.sha256(f"{client.base_url}:{client.api_key}".encode()).hexdigest()[:32]
     digest = hashlib.sha256(data).hexdigest()
+    now = time.time()
     cached = _upload_cache.get((account, digest))
-    if cached and time.time() - cached[1] < UPLOAD_CACHE_SECONDS:
+    if cached and now - cached[1] < UPLOAD_CACHE_SECONDS:
         return cached[0]
     uri = await client.upload(data, content_type)
-    _upload_cache[(account, digest)] = (uri, time.time())
+    if len(_upload_cache) >= UPLOAD_CACHE_MAX_SIZE:
+        expired = [k for k, (_, ts) in _upload_cache.items() if now - ts >= UPLOAD_CACHE_SECONDS]
+        for k in expired:
+            _upload_cache.pop(k, None)
+        while len(_upload_cache) >= UPLOAD_CACHE_MAX_SIZE:
+            oldest = next(iter(_upload_cache))
+            _upload_cache.pop(oldest, None)
+    _upload_cache[(account, digest)] = (uri, now)
     return uri
+
+
+def _read_input_file(path: str) -> bytes:
+    size = os.path.getsize(path)
+    if size > MAX_INPUT_FILE_BYTES:
+        raise ValueError(
+            f"input file is {size} bytes, exceeding the local upload limit of {MAX_INPUT_FILE_BYTES} bytes"
+        )
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def _video_temp_dir() -> Path:
+    try:
+        import folder_paths
+
+        base = Path(folder_paths.get_temp_directory()) / "sparkray"
+    except Exception:
+        base = Path(tempfile.gettempdir()) / "sparkray-comfyui-media"
+    base.mkdir(parents=True, exist_ok=True)
+    cutoff = time.time() - VIDEO_TEMP_TTL_SECONDS
+    with contextlib.suppress(OSError):
+        for entry in base.iterdir():
+            if entry.is_file() and entry.stat().st_mtime < cutoff:
+                with contextlib.suppress(OSError):
+                    entry.unlink()
+    return base
+
+
+def _cleanup_temp_files(paths: list[Path]) -> None:
+    for path in paths:
+        with contextlib.suppress(OSError):
+            path.unlink()
+
+
+async def _encode_and_upload_many(
+    client: SparkRayClient,
+    items: list[Any],
+    encoder: Any,
+) -> list[str]:
+    semaphore = asyncio.Semaphore(UPLOAD_CONCURRENCY)
+
+    async def one(item: Any) -> str:
+        async with semaphore:
+            data, content_type = await asyncio.to_thread(encoder, item)
+            return await _upload(client, data, content_type)
+
+    return list(await asyncio.gather(*(one(item) for item in items)))
 
 
 def _content_type_for_path(path: str) -> str:
@@ -146,22 +209,29 @@ async def _field_value(client: SparkRayClient, spec: FieldSpec, raw: Any) -> Any
             return OMIT
         if len(pictures) > 1:
             log.info("SparkRay: '%s' takes one image; using the first of %d", spec.label, len(pictures))
-        return await _upload(client, *media.encode_image(pictures[0]))
+        data, content_type = await asyncio.to_thread(media.encode_image, pictures[0])
+        return await _upload(client, data, content_type)
     if spec.kind == "images":
         pictures = [p for value in _socket_values(raw) for p in media.split_image_batch(value)]
         if not pictures:
             return OMIT
-        return [await _upload(client, *media.encode_image(p)) for p in pictures]
+        return await _encode_and_upload_many(client, pictures, media.encode_image)
     if spec.kind == "video":
-        return OMIT if raw is None else await _upload(client, *media.encode_video(raw))
+        if raw is None:
+            return OMIT
+        data, content_type = await asyncio.to_thread(media.encode_video, raw)
+        return await _upload(client, data, content_type)
     if spec.kind == "videos":
         clips = _socket_values(raw)
-        return [await _upload(client, *media.encode_video(c)) for c in clips] if clips else OMIT
+        return await _encode_and_upload_many(client, clips, media.encode_video) if clips else OMIT
     if spec.kind == "audio":
-        return OMIT if raw is None else await _upload(client, *media.encode_audio(raw))
+        if raw is None:
+            return OMIT
+        data, content_type = await asyncio.to_thread(media.encode_audio, raw)
+        return await _upload(client, data, content_type)
     if spec.kind == "audios":
         clips = _socket_values(raw)
-        return [await _upload(client, *media.encode_audio(c)) for c in clips] if clips else OMIT
+        return await _encode_and_upload_many(client, clips, media.encode_audio) if clips else OMIT
     if spec.kind == "loras":
         return list(raw) if raw else OMIT
     if spec.kind == "file":
@@ -171,8 +241,7 @@ async def _field_value(client: SparkRayClient, spec: FieldSpec, raw: Any) -> Any
         if text.startswith(("http://", "https://", "sparkray://")):
             return text
         path = _input_file(text)
-        with open(path, "rb") as handle:
-            data = handle.read()
+        data = await asyncio.to_thread(_read_input_file, path)
         return await _upload(client, data, _content_type_for_path(path))
     value = widget_to_value(spec, raw)
     if value is not OMIT and spec.kind == "string" and spec.required and not str(value).strip():
@@ -293,10 +362,25 @@ def _outputs_for(plan: OutputPlan) -> list[io.Output]:
     ]
 
 
-async def _download_all(
-    client: SparkRayClient, task_id: str, assets: list[dict[str, Any]], prefix: str, limit: int | None = None
-) -> list[bytes]:
-    """Download the output files of one kind. Signed URLs are used once and never logged or kept."""
+def _suffix_for_asset(asset: dict[str, Any]) -> str:
+    mime = str(asset.get("mime") or "").split(";")[0].strip()
+    if mime:
+        ext = mimetypes.guess_extension(mime)
+        if ext:
+            return ext
+    return ""
+
+
+async def _download_all_to_files(
+    client: SparkRayClient,
+    task_id: str,
+    assets: list[dict[str, Any]],
+    prefix: str,
+    limit: int | None = None,
+    *,
+    directory: Path | None = None,
+) -> list[Path]:
+    """Stream matching output files directly to disk in chunks so large media never buffers in RAM."""
     wanted = [
         a
         for a in assets
@@ -305,9 +389,10 @@ async def _download_all(
     if limit is not None:
         wanted = wanted[:limit]
 
-    async def fetch(asset: dict[str, Any]) -> bytes:
+    async def fetch(asset: dict[str, Any]) -> Path:
         url = str(asset.get("url") or "") or await client.download_url(task_id, str(asset["key"]))
-        return await client.download(url)
+        path, _ = await client.download_to_file(url, suffix=_suffix_for_asset(asset), directory=directory)
+        return path
 
     return list(await asyncio.gather(*(fetch(a) for a in wanted)))
 
@@ -318,31 +403,50 @@ async def _collect_outputs(client: SparkRayClient, plan: OutputPlan, task: dict[
     task_id = str(task.get("taskId") or "")
     assets = output_assets(task)
     if plan.primary == "image":
-        blobs = await _download_all(client, task_id, assets, "image/")
-        images, alpha = media.decode_images(blobs)
+        paths = await _download_all_to_files(client, task_id, assets, "image/")
+        try:
+            images, alpha = await asyncio.to_thread(media.decode_images, paths)
+        finally:
+            await asyncio.to_thread(_cleanup_temp_files, paths)
         return [images, alpha, task_id] if plan.alpha else [images, task_id]
     if plan.primary == "video":
-        videos = await _download_all(client, task_id, assets, "video/", limit=1)
-        if not videos:
+        video_dir = await asyncio.to_thread(_video_temp_dir)
+        video_paths = await _download_all_to_files(client, task_id, assets, "video/", limit=1, directory=video_dir)
+        if not video_paths:
             raise ValueError(f"task {task_id} finished without a video")
-        result: list[Any] = [media.decode_video(videos[0])]
+        result: list[Any] = [await asyncio.to_thread(media.decode_video, video_paths[0])]
         if plan.last_frame:
-            frames = await _download_all(client, task_id, assets, "image/", limit=1)
-            result.append(
-                media.decode_images(frames)[0]
-                if frames
-                else ExecutionBlocker("Turn on return_last_frame on the SparkRay node to get the last frame.")
-            )
+            frame_paths = await _download_all_to_files(client, task_id, assets, "image/", limit=1)
+            try:
+                result.append(
+                    (await asyncio.to_thread(media.decode_images, frame_paths))[0]
+                    if frame_paths
+                    else ExecutionBlocker("Turn on return_last_frame on the SparkRay node to get the last frame.")
+                )
+            finally:
+                await asyncio.to_thread(_cleanup_temp_files, frame_paths)
         return [*result, task_id]
     if plan.primary == "audio":
-        clips = [media.decode_audio(blob) for blob in await _download_all(client, task_id, assets, "audio/")]
+        audio_paths = await _download_all_to_files(client, task_id, assets, "audio/")
+        try:
+            clips = [await asyncio.to_thread(media.decode_audio, p) for p in audio_paths]
+        finally:
+            await asyncio.to_thread(_cleanup_temp_files, audio_paths)
         if not clips:
             raise ValueError(f"task {task_id} finished without audio")
-        return [_audio_batch(clips), task_id]
+        batched = await asyncio.to_thread(_audio_batch, clips)
+        return [batched, task_id]
     if plan.primary == "text":
         return [_task_text(task), task_id]
-    blobs = await _download_all(client, task_id, assets, "image/")
-    previews = media.decode_images(blobs)[0] if blobs else media.empty_image()
+    paths = await _download_all_to_files(client, task_id, assets, "image/")
+    try:
+        previews = (
+            (await asyncio.to_thread(media.decode_images, paths))[0]
+            if paths
+            else await asyncio.to_thread(media.empty_image)
+        )
+    finally:
+        await asyncio.to_thread(_cleanup_temp_files, paths)
     return [previews, _task_text(task), task_id]
 
 
@@ -781,19 +885,35 @@ class SparkRayTaskResult(io.ComfyNode):
                 )
             _show(node_id, "Downloading result...")
             assets = output_assets(task)
-            images = await _download_all(client, task_id, assets, "image/")
-            videos = await _download_all(client, task_id, assets, "video/", limit=1)
-            clips = await _download_all(client, task_id, assets, "audio/")
+            video_dir = await asyncio.to_thread(_video_temp_dir)
+            image_paths = await _download_all_to_files(client, task_id, assets, "image/")
+            video_paths = await _download_all_to_files(client, task_id, assets, "video/", limit=1, directory=video_dir)
+            audio_paths = await _download_all_to_files(client, task_id, assets, "audio/")
 
         def missing(kind: str) -> Any:
             return ExecutionBlocker(f"Task {task_id} has no {kind} output.")
 
+        try:
+            decoded_images = (
+                (await asyncio.to_thread(media.decode_images, image_paths))[0] if image_paths else missing("image")
+            )
+            decoded_video = (
+                await asyncio.to_thread(media.decode_video, video_paths[0]) if video_paths else missing("video")
+            )
+            if audio_paths:
+                decoded_clips = [await asyncio.to_thread(media.decode_audio, p) for p in audio_paths]
+                decoded_audio = await asyncio.to_thread(_audio_batch, decoded_clips)
+            else:
+                decoded_audio = missing("audio")
+        finally:
+            await asyncio.to_thread(_cleanup_temp_files, [*image_paths, *audio_paths])
+
         charge = runner.charge_line(task)
         _show(node_id, f"Done. {charge}\nTask {task_id}" if charge else f"Done.\nTask {task_id}")
         return io.NodeOutput(
-            media.decode_images(images)[0] if images else missing("image"),
-            media.decode_video(videos[0]) if videos else missing("video"),
-            _audio_batch([media.decode_audio(b) for b in clips]) if clips else missing("audio"),
+            decoded_images,
+            decoded_video,
+            decoded_audio,
             _task_text(task),
             task_id,
         )
@@ -885,9 +1005,10 @@ def make_chat_node(chat_models: list[dict[str, Any]]) -> type[io.ComfyNode] | No
             async with SparkRayClient(api_key, config.get_base_url(), interrupt_check=_interrupt_check) as client:
                 content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
                 pictures = [p for v in _socket_values(images) for p in media.split_image_batch(v)]
-                for picture in pictures:
-                    uri = await _upload(client, *media.encode_image(picture))
-                    content.append({"type": "image_url", "image_url": {"url": uri}})
+                if pictures:
+                    uris = await _encode_and_upload_many(client, pictures, media.encode_image)
+                    for uri in uris:
+                        content.append({"type": "image_url", "image_url": {"url": uri}})
                 messages: list[dict[str, Any]] = []
                 if system.strip():
                     messages.append({"role": "system", "content": system})

@@ -8,6 +8,7 @@ width]; AUDIO is {"waveform": [1, channels, samples], "sample_rate": int}; VIDEO
 from __future__ import annotations
 
 import io
+import os
 import wave
 from typing import Any
 
@@ -81,9 +82,10 @@ def encode_video(video: Any) -> tuple[bytes, str]:
     return data, "video/mp4"
 
 
-def decode_images(blobs: list[bytes]) -> tuple[torch.Tensor, torch.Tensor]:
+def decode_images(blobs: list[bytes | str | os.PathLike[str]]) -> tuple[torch.Tensor, torch.Tensor]:
     """An RGB batch plus the alpha of each picture (1 = opaque).
 
+    Accepts either raw bytes or file paths so callers can stream downloads to disk first.
     Transparent areas come out black: a PNG keeps the old colours behind its transparent pixels,
     and showing them would make a background removal look as if it had done nothing. The alpha
     output carries the transparency itself.
@@ -91,30 +93,35 @@ def decode_images(blobs: list[bytes]) -> tuple[torch.Tensor, torch.Tensor]:
     Pictures of different sizes cannot share one batch, so later ones are resized to the size of
     the first.
     """
-    pictures = [Image.open(io.BytesIO(blob)) for blob in blobs]
-    if not pictures:
+    if not blobs:
         raise ValueError("the task finished without any image")
-    width, height = pictures[0].size
+    width: int | None = None
+    height: int | None = None
     rgb_batch: list[torch.Tensor] = []
     alpha_batch: list[torch.Tensor] = []
-    for picture in pictures:
-        has_alpha = "A" in picture.getbands() or "transparency" in picture.info
-        rgba = picture.convert("RGBA")
-        if rgba.size != (width, height):
-            rgba = rgba.resize((width, height), Image.Resampling.LANCZOS)
-        array = np.asarray(rgba).astype(np.float32) / 255.0
-        alpha = array[..., 3] if has_alpha else np.ones((height, width), dtype=np.float32)
-        rgb = array[..., :3] * alpha[..., None] if has_alpha else array[..., :3]
-        rgb_batch.append(torch.from_numpy(rgb.copy()))
-        alpha_batch.append(torch.from_numpy(alpha.copy()))
+    for source in blobs:
+        opener = os.fspath(source) if isinstance(source, (str, os.PathLike)) else io.BytesIO(source)
+        with Image.open(opener) as picture:
+            if width is None or height is None:
+                width, height = picture.size
+            has_alpha = "A" in picture.getbands() or "transparency" in picture.info
+            rgba = picture.convert("RGBA")
+            if rgba.size != (width, height):
+                rgba = rgba.resize((width, height), Image.Resampling.LANCZOS)
+            array = np.asarray(rgba).astype(np.float32) / 255.0
+            alpha = array[..., 3] if has_alpha else np.ones((height, width), dtype=np.float32)
+            rgb = array[..., :3] * alpha[..., None] if has_alpha else array[..., :3]
+            rgb_batch.append(torch.from_numpy(rgb.copy()))
+            alpha_batch.append(torch.from_numpy(alpha.copy()))
     return torch.stack(rgb_batch), torch.stack(alpha_batch)
 
 
-def decode_audio(blob: bytes) -> dict[str, Any]:
+def decode_audio(source: bytes | str | os.PathLike[str]) -> dict[str, Any]:
     import av
 
     frames: list[np.ndarray] = []
-    with av.open(io.BytesIO(blob)) as container:
+    opener = os.fspath(source) if isinstance(source, (str, os.PathLike)) else io.BytesIO(source)
+    with av.open(opener) as container:
         if not container.streams.audio:
             raise ValueError("the result has no audio stream")
         stream = container.streams.audio[0]
@@ -131,10 +138,12 @@ def decode_audio(blob: bytes) -> dict[str, Any]:
     return {"waveform": waveform.unsqueeze(0).contiguous(), "sample_rate": sample_rate}
 
 
-def decode_video(blob: bytes) -> Any:
+def decode_video(source: bytes | str | os.PathLike[str]) -> Any:
     from comfy_api.latest import InputImpl
 
-    return InputImpl.VideoFromFile(io.BytesIO(blob))
+    if isinstance(source, (str, os.PathLike)):
+        return InputImpl.VideoFromFile(os.fspath(source))
+    return InputImpl.VideoFromFile(io.BytesIO(source))
 
 
 def empty_image() -> torch.Tensor:
