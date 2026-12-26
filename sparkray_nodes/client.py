@@ -24,8 +24,8 @@ import re
 import tempfile
 import time
 import urllib.parse
-import weakref
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -442,53 +442,106 @@ def default_wait_seconds(task: Mapping[str, Any] | None) -> float:
     return max(remaining, 0.0) + WAIT_GRACE_SECONDS
 
 
-_shared_sessions: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, aiohttp.ClientSession] = (
-    weakref.WeakKeyDictionary()
-)
+@dataclass
+class _SharedSessionEntry:
+    loop: asyncio.AbstractEventLoop
+    session: aiohttp.ClientSession
+    refs: int = 0
+    pinned: bool = False
 
 
-def get_shared_session() -> aiohttp.ClientSession:
-    """Return the loop-bound shared aiohttp ClientSession with a bounded keep-alive pool."""
-    loop = asyncio.get_running_loop()
-    session = _shared_sessions.get(loop)
-    if session is None or session.closed:
-        connector = aiohttp.TCPConnector(
-            limit=SHARED_CONNECTOR_LIMIT,
-            limit_per_host=SHARED_CONNECTOR_LIMIT_PER_HOST,
-            ttl_dns_cache=SHARED_DNS_TTL_SECONDS,
-            keepalive_timeout=SHARED_KEEPALIVE_TIMEOUT_SECONDS,
-        )
-        # trust_env makes HTTPS_PROXY and friends work, which is how most people behind a
-        # corporate or regional proxy reach the API at all. DummyCookieJar isolates requests.
-        session = aiohttp.ClientSession(
-            connector=connector,
-            trust_env=True,
-            cookie_jar=aiohttp.DummyCookieJar(),
-            headers={"User-Agent": USER_AGENT},
-        )
-        _shared_sessions[loop] = session
-    return session
+_shared_sessions: dict[int, _SharedSessionEntry] = {}
+_pinned_loops: set[int] = set()
 
 
-async def close_shared_session(loop: asyncio.AbstractEventLoop | None = None) -> None:
-    """Close and remove the shared session bound to ``loop`` (or the current running loop)."""
+def _new_client_session() -> aiohttp.ClientSession:
+    connector = aiohttp.TCPConnector(
+        limit=SHARED_CONNECTOR_LIMIT,
+        limit_per_host=SHARED_CONNECTOR_LIMIT_PER_HOST,
+        ttl_dns_cache=SHARED_DNS_TTL_SECONDS,
+        keepalive_timeout=SHARED_KEEPALIVE_TIMEOUT_SECONDS,
+    )
+    # trust_env makes HTTPS_PROXY and friends work, which is how most people behind a
+    # corporate or regional proxy reach the API at all. DummyCookieJar isolates requests.
+    return aiohttp.ClientSession(
+        connector=connector,
+        trust_env=True,
+        cookie_jar=aiohttp.DummyCookieJar(),
+        headers={"User-Agent": USER_AGENT},
+    )
+
+
+def pin_shared_session(loop: asyncio.AbstractEventLoop | None = None) -> None:
+    """Pin the shared session for a long-lived event loop (such as ComfyUI's server loop) so it
+    stays open across sequential executions until ``close_shared_session`` is called on shutdown."""
     if loop is None:
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
-    session = _shared_sessions.pop(loop, None)
-    if session is not None and not session.closed:
-        await session.close()
+    loop_id = id(loop)
+    _pinned_loops.add(loop_id)
+    entry = _shared_sessions.get(loop_id)
+    if entry is not None:
+        entry.pinned = True
+
+
+def _get_or_create_shared_entry() -> tuple[int, _SharedSessionEntry]:
+    loop = asyncio.get_running_loop()
+    loop_id = id(loop)
+    entry = _shared_sessions.get(loop_id)
+    if entry is None or entry.loop is not loop or entry.session.closed:
+        entry = _SharedSessionEntry(
+            loop=loop,
+            session=_new_client_session(),
+            refs=0,
+            pinned=loop_id in _pinned_loops,
+        )
+        _shared_sessions[loop_id] = entry
+    elif loop_id in _pinned_loops:
+        entry.pinned = True
+    return loop_id, entry
+
+
+def get_shared_session() -> aiohttp.ClientSession:
+    """Return the loop-bound shared aiohttp ClientSession with a bounded keep-alive pool."""
+    _, entry = _get_or_create_shared_entry()
+    return entry.session
+
+
+async def _release_shared_session(loop_id: int) -> None:
+    entry = _shared_sessions.get(loop_id)
+    if entry is None:
+        return
+    entry.refs = max(0, entry.refs - 1)
+    if entry.refs == 0 and not entry.pinned and loop_id not in _pinned_loops:
+        _shared_sessions.pop(loop_id, None)
+        if not entry.session.closed:
+            await entry.session.close()
+
+
+async def close_shared_session(loop: asyncio.AbstractEventLoop | None = None) -> None:
+    """Unpin, close, and remove the shared session bound to ``loop`` (or the current running loop)."""
+    if loop is None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+    loop_id = id(loop)
+    _pinned_loops.discard(loop_id)
+    entry = _shared_sessions.pop(loop_id, None)
+    if entry is not None and not entry.session.closed:
+        await entry.session.close()
 
 
 async def close_all_shared_sessions() -> None:
-    """Close every open loop-bound shared session."""
-    sessions = list(_shared_sessions.values())
+    """Unpin and close every open loop-bound shared session."""
+    entries = list(_shared_sessions.values())
     _shared_sessions.clear()
-    for session in sessions:
-        if not session.closed:
-            await session.close()
+    _pinned_loops.clear()
+    for entry in entries:
+        if not entry.session.closed:
+            await entry.session.close()
 
 
 class SparkRayClient:
@@ -507,6 +560,7 @@ class SparkRayClient:
         self._session: aiohttp.ClientSession | None = session
         self._shared_session = shared_session and session is None
         self._owns_session = session is None and not shared_session
+        self._acquired_loop_id: int | None = None
 
     async def __aenter__(self) -> SparkRayClient:
         return self
@@ -515,6 +569,10 @@ class SparkRayClient:
         await self.close()
 
     async def close(self) -> None:
+        if self._acquired_loop_id is not None:
+            loop_id = self._acquired_loop_id
+            self._acquired_loop_id = None
+            await _release_shared_session(loop_id)
         if self._owns_session and self._session is not None and not self._session.closed:
             await self._session.close()
         if self._owns_session:
@@ -522,21 +580,14 @@ class SparkRayClient:
 
     def _session_or_new(self) -> aiohttp.ClientSession:
         if self._shared_session:
-            return get_shared_session()
+            loop_id, entry = _get_or_create_shared_entry()
+            if self._acquired_loop_id != loop_id:
+                entry.refs += 1
+                self._acquired_loop_id = loop_id
+            return entry.session
         if self._session is None or self._session.closed:
             self._owns_session = True
-            connector = aiohttp.TCPConnector(
-                limit=SHARED_CONNECTOR_LIMIT,
-                limit_per_host=SHARED_CONNECTOR_LIMIT_PER_HOST,
-                ttl_dns_cache=SHARED_DNS_TTL_SECONDS,
-                keepalive_timeout=SHARED_KEEPALIVE_TIMEOUT_SECONDS,
-            )
-            self._session = aiohttp.ClientSession(
-                connector=connector,
-                trust_env=True,
-                cookie_jar=aiohttp.DummyCookieJar(),
-                headers={"User-Agent": USER_AGENT},
-            )
+            self._session = _new_client_session()
         return self._session
 
     def _auth_headers(self) -> dict[str, str]:
@@ -972,6 +1023,7 @@ class SparkRayClient:
         dest: str | os.PathLike[str] | None = None,
         *,
         max_bytes: int = MAX_DOWNLOAD_BYTES,
+        prefix: str = "sparkray-dl-",
         suffix: str = "",
         directory: str | os.PathLike[str] | None = None,
     ) -> tuple[Path, str]:
@@ -1005,7 +1057,7 @@ class SparkRayClient:
                     else:
                         content_type = response.headers.get("Content-Type", "").split(";")[0].strip()
                         fd, raw_path = tempfile.mkstemp(
-                            prefix="sparkray-dl-",
+                            prefix=prefix,
                             suffix=suffix,
                             dir=os.fspath(target_dir) if target_dir is not None else None,
                         )

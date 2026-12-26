@@ -7,6 +7,7 @@ import logging
 from comfy_api.latest import ComfyExtension, io
 
 from . import VERSION, catalog, routes
+from .client import pin_shared_session
 from .nodes import build_all
 
 log = logging.getLogger("sparkray")
@@ -14,6 +15,7 @@ log = logging.getLogger("sparkray")
 
 class SparkRayExtension(ComfyExtension):
     async def on_load(self) -> None:
+        pin_shared_session()
         routes.register()
 
     async def get_node_list(self) -> list[type[io.ComfyNode]]:

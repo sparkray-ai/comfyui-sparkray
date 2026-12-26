@@ -2,6 +2,7 @@
 
 import asyncio
 import email.utils
+import gc
 import json
 import os
 import tempfile
@@ -35,6 +36,7 @@ if web is not None:
         _retry_after_delay,
         close_shared_session,
         get_shared_session,
+        pin_shared_session,
     )
     from sparkray_nodes.fields import FieldSpec, OutputPlan
     from tests.fake_api import FAKE_KEY, FakeApi, envelope, task_record, v1_error
@@ -213,11 +215,12 @@ class SharedSessionE04Test(unittest.IsolatedAsyncioTestCase):
 
     async def test_clients_reuse_shared_bounded_session_across_executions(self):
         self.api.replies["balance"] = [(200, envelope({"available": "5.00"}))]
+        pin_shared_session()
         sessions = []
         async with SparkRayClient(FAKE_KEY, self.base) as c1:
             await c1.balance()
             sessions.append(c1._session_or_new())
-        # Exiting async with must NOT close the shared session.
+        # On a pinned long-lived server loop, exiting async with keeps the shared session warm.
         self.assertFalse(sessions[0].closed)
 
         async with SparkRayClient("sk-sr-other_1111", self.base) as c2:
@@ -229,13 +232,45 @@ class SharedSessionE04Test(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sessions[0].connector.limit, SHARED_CONNECTOR_LIMIT)
         self.assertEqual(sessions[0].connector.limit_per_host, SHARED_CONNECTOR_LIMIT_PER_HOST)
 
-        # Clean teardown closes it, and the next call lazily creates a fresh open session.
+        # Clean teardown unpins and closes it, and the next call lazily creates a fresh open session.
         await close_shared_session()
         self.assertTrue(sessions[0].closed)
         fresh = get_shared_session()
         self.assertIsNot(fresh, sessions[0])
         self.assertFalse(fresh.closed)
         await close_shared_session()
+
+
+@unittest.skipIf(web is None, "aiohttp is not installed")
+class EphemeralLoopSessionE04Test(unittest.TestCase):
+    def test_repeated_asyncio_run_never_leaks_shared_sessions_or_loops(self):
+        # Ensure clean slate before running multiple ephemeral asyncio.run() loops.
+        self.assertEqual(len(client_module._shared_sessions), 0)
+        seen_sessions = []
+
+        async def run_ephemeral_prompt():
+            api = FakeApi()
+            base = await api.start()
+            api.replies["balance"] = [(200, envelope({"available": "1.00"}))]
+            try:
+                async with SparkRayClient(FAKE_KEY, base) as c1, SparkRayClient("sk-sr-b_2222", base) as c2:
+                    await asyncio.gather(c1.balance(), c2.balance())
+                    s1 = c1._session_or_new()
+                    s2 = c2._session_or_new()
+                    self.assertIs(s1, s2, "concurrent clients on same loop must share one session")
+                    seen_sessions.append(s1)
+                # Once the last client on an unpinned ephemeral loop exits, the session closes immediately!
+                self.assertTrue(seen_sessions[-1].closed)
+                self.assertEqual(len(client_module._shared_sessions), 0)
+            finally:
+                await api.stop()
+
+        for _ in range(5):
+            asyncio.run(run_ephemeral_prompt())
+
+        self.assertEqual(len(seen_sessions), 5)
+        self.assertTrue(all(s.closed for s in seen_sessions))
+        self.assertEqual(len(client_module._shared_sessions), 0)
 
 
 @unittest.skipIf(web is None, "aiohttp is not installed")
@@ -372,6 +407,86 @@ class StreamingAndOffloadE04Test(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(img_paths[0], Path)
             self.assertFalse(img_paths[0].exists(), "image temp file must be unlinked after decode")
 
+    async def test_live_video_temp_file_survives_age_cleanup_until_gc_and_orphans_are_swept(self):
+        class FakeVideoFromFile:
+            def __init__(self, path: str) -> None:
+                self.path = Path(path)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self.api.replies["file"] = [(200, b"STREAMED-VIDEO-BYTES", {"Content-Type": "video/mp4"})]
+            video_task = task_record(
+                "succeeded",
+                output={"assets": [{"url": f"{self.base}/files/out.png", "mime": "video/mp4"}]},
+            )
+            with (
+                mock.patch.object(nodes.tempfile, "gettempdir", return_value=tmpdir),
+                mock.patch.object(nodes.media, "decode_video", lambda src: FakeVideoFromFile(str(src)), create=True),
+            ):
+                video_obj, _ = await nodes._collect_outputs(self.client, OutputPlan("video"), video_task)
+                video_path = video_obj.path
+                self.assertTrue(video_path.exists())
+
+                # Backdate live video file > 12 hours AND drop an orphaned file from a dead PID > 12 hours old.
+                stale_time = time.time() - (12 * 3600)
+                os.utime(video_path, (stale_time, stale_time))
+                orphan = video_path.parent / "sparkray-pid999999-orphan.mp4"
+                orphan.write_bytes(b"old-orphan")
+                os.utime(orphan, (stale_time, stale_time))
+
+                # Trigger cleanup via _video_temp_dir(): orphan is removed, live video MUST stay!
+                nodes._video_temp_dir()
+                self.assertFalse(orphan.exists(), "stale orphan from dead PID should be cleaned up")
+                self.assertTrue(video_path.exists(), "live VideoFromFile path must NEVER be deleted while referenced")
+
+                # Once VideoFromFile is garbage collected, weakref.finalize cleans up its temp file.
+                del video_obj
+                await asyncio.sleep(0)
+                gc.collect()
+                self.assertFalse(video_path.exists(), "released VideoFromFile temp file should be unlinked on GC")
+
+    async def test_duplicate_concurrent_uploads_dedup_via_singleflight_and_partial_download_cleans_up(self):
+        nodes._upload_cache.clear()
+        nodes._upload_inflight.clear()
+        self.api.replies["ticket"] = [
+            (
+                200,
+                envelope(
+                    {
+                        "fileId": "fil_dup",
+                        "uploadUrl": f"{self.base}/storage/object",
+                        "method": "PUT",
+                        "headers": {"Content-Type": "image/png"},
+                        "maxBytes": 1024 * 1024,
+                    }
+                ),
+            )
+        ]
+        self.api.replies["put"] = [(200, "")]
+        self.api.replies["commit"] = [(200, envelope({"uri": "sparkray://f/fil_dup", "status": "ready"}))]
+
+        def slow_encode(_item):
+            time.sleep(0.01)
+            return b"IDENTICAL-PNG-BYTES", "image/png"
+
+        uris = await nodes._encode_and_upload_many(self.client, [1, 2, 3, 4], slow_encode)
+        self.assertEqual(uris, ["sparkray://f/fil_dup"] * 4)
+        self.assertEqual(len(self.api.calls("ticket")), 1, "4 identical concurrent uploads must deduplicate to 1")
+
+        # Partial failure in multi-file download cleans up already-downloaded sibling temp files.
+        self.api.replies["file"] = [
+            (200, b"IMG-1", {"Content-Type": "image/png"}),
+            (403, "denied"),
+        ]
+        assets = [
+            {"url": f"{self.base}/files/out.png", "mime": "image/png"},
+            {"url": f"{self.base}/files/out.png", "mime": "image/png"},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with self.assertRaises(SparkRayApiError):
+                await nodes._download_all_to_files(self.client, "sr_1", assets, "image/", directory=Path(tmpdir))
+            remaining = os.listdir(tmpdir)
+            self.assertEqual(remaining, [], "sibling temp files must be removed when one download fails")
+
 
 @unittest.skipIf(web is None, "aiohttp is not installed")
 class LazyCatalogCacheE04Test(unittest.IsolatedAsyncioTestCase):
@@ -429,11 +544,27 @@ class LazyCatalogCacheE04Test(unittest.IsolatedAsyncioTestCase):
         cached = json.loads((Path(self.home.name) / "catalog-cache.json").read_text())
         self.assertEqual([m["model"] for m in cached["items"]], ["acme/demo/text-to-image"])
 
-        # Subsequent startup sees fresh disk cache and performs zero network calls.
+        # Subsequent startup sees fresh disk cache (same scope) and performs zero network calls.
         with mock.patch.object(catalog, "_fetch_live_uncached", side_effect=AssertionError("should not fetch")):
             items2, source2, _ = await catalog.load()
         self.assertEqual(source2, "cache")
         self.assertEqual([m["model"] for m in items2], ["acme/demo/text-to-image"])
+
+        # Switching API key invalidates disk cache scope and schedules background refresh immediately.
+        refreshed_calls: list[str] = []
+
+        async def fetch_for_new_key(api_key, _base_url):
+            refreshed_calls.append(api_key)
+            return [{**SAMPLE_MODEL, "model": "acme/new-key/t2i"}]
+
+        with (
+            mock.patch.dict(os.environ, {config.ENV_API_KEY: "sk-sr-switched_9999"}),
+            mock.patch.object(catalog, "_fetch_live_uncached", side_effect=fetch_for_new_key),
+        ):
+            _, source3, _ = await catalog.load()
+            self.assertEqual(source3, "cache")
+            await asyncio.gather(*list(catalog._background_tasks))
+        self.assertEqual(refreshed_calls, ["sk-sr-switched_9999"])
 
     async def test_fetch_live_uses_singleflight_ttl_cache_and_credential_isolation(self):
         calls: list[str] = []

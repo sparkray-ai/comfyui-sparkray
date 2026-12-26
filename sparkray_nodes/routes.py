@@ -51,7 +51,7 @@ async def _refresh_catalog(api_key: str, *, force: bool = False) -> dict[str, An
         items = await catalog.fetch_live(api_key, force=force)
     except Exception as error:
         return {"refreshed": False, "message": str(error)}
-    await asyncio.to_thread(catalog.write_cache, items)
+    await asyncio.to_thread(catalog.write_cache, items, scope=catalog._credential_scope_key(api_key))
     live = {item["model"] for item in items}
     added = sorted(live - STATE["models"])
     return {

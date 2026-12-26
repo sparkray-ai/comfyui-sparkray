@@ -11,8 +11,10 @@ import mimetypes
 import os
 import re
 import tempfile
+import threading
 import time
 import uuid
+import weakref
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -64,9 +66,15 @@ VIDEO_TEMP_TTL_SECONDS = 6 * 3600
 # Fast, inexpensive and able to read images; the first one still in the catalogue is preselected.
 CHAT_DEFAULTS = ("google/gemini-3.7-flash/chat", "google/gemini-3-flash-preview/chat", "deepseek/v4.1-flash/chat")
 
-# sha256 of the bytes, per credential scope -> (sparkray:// URI, uploaded at). Uploaded files are
-# kept for a day, so re-running a workflow with a different prompt does not send the same picture again.
-_upload_cache: dict[tuple[str, str], tuple[str, float]] = {}
+# sha256 of the bytes, per credential scope + content_type -> (sparkray:// URI, uploaded at).
+# Singleflight deduplicates concurrent uploads of identical bytes so retries stay idempotent.
+_upload_cache: dict[tuple[str, str, str], tuple[str, float]] = {}
+_upload_inflight: dict[tuple[int, str, str, str], asyncio.Task[str]] = {}
+
+# Live VideoFromFile temp paths kept alive for the lifetime of the VideoFromFile object via
+# weakref.finalize so age-based orphan sweeping never deletes an actively cached video.
+_live_video_lock = threading.Lock()
+_live_video_files: set[Path] = set()
 
 
 def _interrupt_check() -> None:
@@ -89,20 +97,37 @@ def _show(node_id: str | None, text: str) -> None:
 async def _upload(client: SparkRayClient, data: bytes, content_type: str) -> str:
     account = hashlib.sha256(f"{client.base_url}:{client.api_key}".encode()).hexdigest()[:32]
     digest = hashlib.sha256(data).hexdigest()
+    cache_key = (account, content_type, digest)
     now = time.time()
-    cached = _upload_cache.get((account, digest))
+    cached = _upload_cache.get(cache_key)
     if cached and now - cached[1] < UPLOAD_CACHE_SECONDS:
         return cached[0]
-    uri = await client.upload(data, content_type)
-    if len(_upload_cache) >= UPLOAD_CACHE_MAX_SIZE:
-        expired = [k for k, (_, ts) in _upload_cache.items() if now - ts >= UPLOAD_CACHE_SECONDS]
-        for k in expired:
-            _upload_cache.pop(k, None)
-        while len(_upload_cache) >= UPLOAD_CACHE_MAX_SIZE:
-            oldest = next(iter(_upload_cache))
-            _upload_cache.pop(oldest, None)
-    _upload_cache[(account, digest)] = (uri, now)
-    return uri
+
+    loop = asyncio.get_running_loop()
+    flight_key = (id(loop), account, content_type, digest)
+    pending = _upload_inflight.get(flight_key)
+    if pending is None or pending.done():
+        async def _do_upload() -> str:
+            uri = await client.upload(data, content_type)
+            ts = time.time()
+            if len(_upload_cache) >= UPLOAD_CACHE_MAX_SIZE:
+                expired = [k for k, (_, t) in _upload_cache.items() if ts - t >= UPLOAD_CACHE_SECONDS]
+                for k in expired:
+                    _upload_cache.pop(k, None)
+                while len(_upload_cache) >= UPLOAD_CACHE_MAX_SIZE:
+                    oldest = next(iter(_upload_cache))
+                    _upload_cache.pop(oldest, None)
+            _upload_cache[cache_key] = (uri, ts)
+            return uri
+
+        pending = asyncio.create_task(_do_upload())
+        _upload_inflight[flight_key] = pending
+
+    try:
+        return await asyncio.shield(pending)
+    finally:
+        if _upload_inflight.get(flight_key) is pending and pending.done():
+            _upload_inflight.pop(flight_key, None)
 
 
 def _read_input_file(path: str) -> bytes:
@@ -115,6 +140,32 @@ def _read_input_file(path: str) -> bytes:
         return handle.read()
 
 
+def _video_file_prefix() -> str:
+    return f"sparkray-pid{os.getpid()}-"
+
+
+def _release_live_video(resolved: Path) -> None:
+    with _live_video_lock:
+        _live_video_files.discard(resolved)
+    with contextlib.suppress(OSError):
+        resolved.unlink()
+
+
+def _mark_live_video(path: Path) -> Path:
+    resolved = path.resolve()
+    with _live_video_lock:
+        _live_video_files.add(resolved)
+    return resolved
+
+
+def _bind_live_video(video: Any, path: Path) -> Any:
+    """Bind temp video file cleanup to the lifetime of ``video`` via weakref.finalize."""
+    resolved = _mark_live_video(path)
+    with contextlib.suppress(TypeError):
+        weakref.finalize(video, _release_live_video, resolved)
+    return video
+
+
 def _video_temp_dir() -> Path:
     try:
         import folder_paths
@@ -124,10 +175,22 @@ def _video_temp_dir() -> Path:
         base = Path(tempfile.gettempdir()) / "sparkray-comfyui-media"
     base.mkdir(parents=True, exist_ok=True)
     cutoff = time.time() - VIDEO_TEMP_TTL_SECONDS
+    current_prefix = _video_file_prefix()
+    with _live_video_lock:
+        live = set(_live_video_files)
+    # Age-based cleanup strictly targets orphaned temp files from previous/dead processes;
+    # live VideoFromFile outputs of this process are never deleted while still referenced.
     with contextlib.suppress(OSError):
         for entry in base.iterdir():
-            if entry.is_file() and entry.stat().st_mtime < cutoff:
-                with contextlib.suppress(OSError):
+            if not entry.is_file():
+                continue
+            if entry.name.startswith(current_prefix):
+                continue
+            resolved = entry.resolve()
+            if resolved in live:
+                continue
+            with contextlib.suppress(OSError):
+                if entry.stat().st_mtime < cutoff:
                     entry.unlink()
     return base
 
@@ -379,8 +442,12 @@ async def _download_all_to_files(
     limit: int | None = None,
     *,
     directory: Path | None = None,
+    file_prefix: str = "sparkray-dl-",
 ) -> list[Path]:
-    """Stream matching output files directly to disk in chunks so large media never buffers in RAM."""
+    """Stream matching output files directly to disk in chunks so large media never buffers in RAM.
+
+    If any sibling download fails, every already-downloaded temp file from the batch is cleaned up.
+    """
     wanted = [
         a
         for a in assets
@@ -391,10 +458,27 @@ async def _download_all_to_files(
 
     async def fetch(asset: dict[str, Any]) -> Path:
         url = str(asset.get("url") or "") or await client.download_url(task_id, str(asset["key"]))
-        path, _ = await client.download_to_file(url, suffix=_suffix_for_asset(asset), directory=directory)
+        path, _ = await client.download_to_file(
+            url,
+            prefix=file_prefix,
+            suffix=_suffix_for_asset(asset),
+            directory=directory,
+        )
         return path
 
-    return list(await asyncio.gather(*(fetch(a) for a in wanted)))
+    outcomes = await asyncio.gather(*(fetch(a) for a in wanted), return_exceptions=True)
+    paths: list[Path] = []
+    first_error: BaseException | None = None
+    for outcome in outcomes:
+        if isinstance(outcome, BaseException):
+            if first_error is None:
+                first_error = outcome
+        else:
+            paths.append(outcome)
+    if first_error is not None:
+        await asyncio.to_thread(_cleanup_temp_files, paths)
+        raise first_error
+    return paths
 
 
 async def _collect_outputs(client: SparkRayClient, plan: OutputPlan, task: dict[str, Any]) -> list[Any]:
@@ -411,10 +495,25 @@ async def _collect_outputs(client: SparkRayClient, plan: OutputPlan, task: dict[
         return [images, alpha, task_id] if plan.alpha else [images, task_id]
     if plan.primary == "video":
         video_dir = await asyncio.to_thread(_video_temp_dir)
-        video_paths = await _download_all_to_files(client, task_id, assets, "video/", limit=1, directory=video_dir)
+        video_paths = await _download_all_to_files(
+            client,
+            task_id,
+            assets,
+            "video/",
+            limit=1,
+            directory=video_dir,
+            file_prefix=_video_file_prefix(),
+        )
         if not video_paths:
             raise ValueError(f"task {task_id} finished without a video")
-        result: list[Any] = [await asyncio.to_thread(media.decode_video, video_paths[0])]
+        video_path = video_paths[0]
+        _mark_live_video(video_path)
+        try:
+            decoded_video = _bind_live_video(await asyncio.to_thread(media.decode_video, video_path), video_path)
+        except BaseException:
+            _release_live_video(video_path.resolve())
+            raise
+        result: list[Any] = [decoded_video]
         if plan.last_frame:
             frame_paths = await _download_all_to_files(client, task_id, assets, "image/", limit=1)
             try:
@@ -886,25 +985,50 @@ class SparkRayTaskResult(io.ComfyNode):
             _show(node_id, "Downloading result...")
             assets = output_assets(task)
             video_dir = await asyncio.to_thread(_video_temp_dir)
-            image_paths = await _download_all_to_files(client, task_id, assets, "image/")
-            video_paths = await _download_all_to_files(client, task_id, assets, "video/", limit=1, directory=video_dir)
-            audio_paths = await _download_all_to_files(client, task_id, assets, "audio/")
+            image_paths: list[Path] = []
+            video_paths: list[Path] = []
+            audio_paths: list[Path] = []
+            try:
+                image_paths = await _download_all_to_files(client, task_id, assets, "image/")
+                video_paths = await _download_all_to_files(
+                    client,
+                    task_id,
+                    assets,
+                    "video/",
+                    limit=1,
+                    directory=video_dir,
+                    file_prefix=_video_file_prefix(),
+                )
+                audio_paths = await _download_all_to_files(client, task_id, assets, "audio/")
+            except BaseException:
+                await asyncio.to_thread(_cleanup_temp_files, [*image_paths, *video_paths, *audio_paths])
+                raise
 
         def missing(kind: str) -> Any:
             return ExecutionBlocker(f"Task {task_id} has no {kind} output.")
 
+        video_bound = False
         try:
             decoded_images = (
                 (await asyncio.to_thread(media.decode_images, image_paths))[0] if image_paths else missing("image")
             )
-            decoded_video = (
-                await asyncio.to_thread(media.decode_video, video_paths[0]) if video_paths else missing("video")
-            )
+            if video_paths:
+                _mark_live_video(video_paths[0])
+                decoded_video = _bind_live_video(
+                    await asyncio.to_thread(media.decode_video, video_paths[0]), video_paths[0]
+                )
+                video_bound = True
+            else:
+                decoded_video = missing("video")
             if audio_paths:
                 decoded_clips = [await asyncio.to_thread(media.decode_audio, p) for p in audio_paths]
                 decoded_audio = await asyncio.to_thread(_audio_batch, decoded_clips)
             else:
                 decoded_audio = missing("audio")
+        except BaseException:
+            if video_paths and not video_bound:
+                _release_live_video(video_paths[0].resolve())
+            raise
         finally:
             await asyncio.to_thread(_cleanup_temp_files, [*image_paths, *audio_paths])
 

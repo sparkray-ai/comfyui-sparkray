@@ -93,13 +93,16 @@ def _read_json(path: Path) -> dict[str, Any] | None:
     return data
 
 
-def write_cache(items: list[dict[str, Any]]) -> None:
+def write_cache(items: list[dict[str, Any]], *, scope: str | None = None) -> None:
     directory = config.config_dir()
     directory.mkdir(parents=True, exist_ok=True)
+    payload: dict[str, Any] = {"fetchedAt": int(time.time()), "items": items}
+    if scope:
+        payload["scope"] = scope
     fd, temp_path = tempfile.mkstemp(prefix=".catalog-", suffix=".json", dir=directory)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump({"fetchedAt": int(time.time()), "items": items}, handle)
+            json.dump(payload, handle)
         os.replace(temp_path, _cache_path())
     except BaseException:
         with contextlib.suppress(OSError):
@@ -235,8 +238,9 @@ def schedule_background_refresh(
             items = await fetch_live(api_key)
             if items:
                 fetched_at = int(time.time())
+                scope = _credential_scope_key(api_key)
                 try:
-                    await asyncio.to_thread(write_cache, items)
+                    await asyncio.to_thread(write_cache, items, scope=scope)
                 except OSError as error:
                     log.warning("SparkRay: could not write the catalogue cache: %s", error)
                 if on_updated is not None:
@@ -271,16 +275,18 @@ async def load(
 
     By default (``blocking=False``), startup never waits on network I/O: it loads immediately from
     memory, ``catalog-cache.json``, or the bundled snapshot, and schedules a singleflight
-    background refresh when a key is configured and the cache is missing or past its TTL.
+    background refresh when a key is configured and the cache is missing, belongs to a different
+    credential scope, or is past its TTL.
     """
     api_key, _ = config.get_api_key()
+    current_scope = _credential_scope_key(api_key) if api_key else ""
     if api_key and allow_live and blocking:
         try:
             items = await fetch_live(api_key)
             if items:
                 fetched_at = int(time.time())
                 try:
-                    await asyncio.to_thread(write_cache, items)
+                    await asyncio.to_thread(write_cache, items, scope=current_scope)
                 except OSError as error:
                     log.warning("SparkRay: could not write the catalogue cache: %s", error)
                 return items, "live", fetched_at
@@ -292,7 +298,9 @@ async def load(
     now = time.time()
     if cached and cached["items"]:
         fetched_at = cached.get("fetchedAt")
-        fresh = isinstance(fetched_at, (int, float)) and (now - float(fetched_at)) < disk_ttl
+        cached_scope = cached.get("scope")
+        same_scope = not current_scope or not cached_scope or cached_scope == current_scope
+        fresh = same_scope and isinstance(fetched_at, (int, float)) and (now - float(fetched_at)) < disk_ttl
         if api_key and allow_live and not fresh:
             schedule_background_refresh(api_key, on_updated=on_background_updated)
         return cached["items"], "cache", fetched_at
