@@ -1,6 +1,17 @@
 # Changelog
 
-## 0.2.0 - Unreleased
+## 0.2.1 - 2026-12-26
+
+### Changed
+
+- Hardened polling backoff, retry, and jitter handling; added shared per-loop `aiohttp` sessions, off-thread media processing, streaming output downloads, and lazy catalog loading.
+- Updated setup guide link in `README.md` to the canonical `/comfyui` page.
+
+### Fixed
+
+- Refcounted shared `aiohttp` sessions per event loop, bound video temporary file cleanup via `weakref.finalize`, deduplicated concurrent uploads, and cleaned up partial downloads on failure.
+
+## 0.2.0 - 2026-12-21
 
 ### Added
 
